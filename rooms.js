@@ -2,6 +2,7 @@ import { questions } from "./questions.js";
 import catalog from "./catalog/java-1.21.11.json" with { type: "json" };
 
 export const ROUND_COUNT = 7;
+const ROOM_CAPACITY = 4;
 const ANSWER_TIME = 15_000;
 const REVEAL_TIME = 20_000;
 const ROOM_LIFETIME = 3 * 60 * 60 * 1_000;
@@ -76,6 +77,7 @@ function openRound(room, now) {
 }
 
 function startGame(room, now) {
+  room.players = room.players.filter(Boolean);
   room.players.forEach(player => { player.depth = 0; });
   room.round = 0;
   room.history = [];
@@ -125,12 +127,17 @@ async function updatePhase(room, now, store) {
     const bases = room.answers.map(answer => Object.hasOwn(scores, answer?.name)
       ? scores[answer.name]
       : 0);
-    const duplicate = !solo(room) && bases.every(Boolean) && room.answers[0].name === room.answers[1].name;
+    const repeats = new Map();
+    for (const [index, answer] of room.answers.entries()) {
+      if (bases[index]) repeats.set(answer.name, (repeats.get(answer.name) ?? 0) + 1);
+    }
     room.results = room.players.map((player, index) => {
+      const name = room.answers[index]?.name ?? "";
+      const duplicate = bases[index] > 0 && repeats.get(name) > 1;
       const blocks = duplicate ? Math.ceil(bases[index] / 2) : bases[index];
       player.depth += blocks;
       const kind = !room.answers[index] ? "timeout" : !blocks ? "wrong" : duplicate ? "duplicate" : "correct";
-      return { name: room.answers[index]?.name ?? "", blocks, kind };
+      return { name, blocks, kind };
     });
     room.insights = insights;
     room.history ??= [];
@@ -165,6 +172,7 @@ function roomView(room, key, now, catalogVersion) {
   return {
     code: room.code,
     mode: room.mode ?? "duel",
+    capacity: solo(room) ? 1 : ROOM_CAPACITY,
     challenge: room.challenge ?? null,
     you,
     phase: room.phase,
@@ -235,12 +243,11 @@ export async function handleRooms(action, code, input, store, now = Date.now()) 
       await store.expire(now);
       for (let attempt = 0; attempt < 5; attempt++) {
         const room = {
-          code: roomCode(), phase: "lobby", players: [host, null], deadline: null,
-          draw: [], round: 0, answers: [null, null], ready: [false, false], mode,
+          code: roomCode(), phase: "lobby", players: [host], deadline: null,
+          draw: [], round: 0, answers: [null], ready: [false], mode,
           challenge: mode === "challenge" ? input.challenge : null
         };
         if (solo(room)) {
-          room.players = [host];
           startGame(room, now);
         }
         if (await store.insert(room, now + ROOM_LIFETIME)) return { value: roomView(room, key, now, input.catalogVersion) };
@@ -254,10 +261,12 @@ export async function handleRooms(action, code, input, store, now = Date.now()) 
         let changed;
         if (you < 0) {
           if (action !== "join") throw new RoomError("Entre na sala para participar.", 403);
-          if (solo(room) || room.players[1] || room.phase !== "lobby") {
+          const players = room.players.filter(Boolean);
+          if (solo(room) || players.length >= ROOM_CAPACITY) {
             throw new RoomError("Essa sala já está cheia.", 409);
           }
-          room.players[1] = newPlayer(playerName(input.name), key);
+          if (room.phase !== "lobby") throw new RoomError("A partida já começou.", 409);
+          room.players = [...players, newPlayer(playerName(input.name), key)];
           changed = true;
         } else {
           changed = await updatePhase(room, now, store);

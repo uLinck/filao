@@ -39,16 +39,7 @@
           <div id="round-hud" class="round-hud" hidden></div>
           <div id="round-reward" class="round-reward" hidden></div>
         </div>
-        <div class="miners">
-          <div class="miner-card p1">
-            <div class="miner-name"><i aria-hidden="true"></i><span id="name-0">Jogador 1</span></div>
-            <div class="depth"><strong id="depth-0">0</strong> <span>blocos</span><span class="altitude" id="altitude-0">Y 64</span></div>
-          </div>
-          <div class="miner-card p2">
-            <div class="miner-name"><i aria-hidden="true"></i><span id="name-1">Jogador 2</span></div>
-            <div class="depth"><strong id="depth-1">0</strong> <span>blocos</span><span class="altitude" id="altitude-1">Y 64</span></div>
-          </div>
-        </div>
+        <div class="miners"></div>
       </section>
 
       <section class="panel" aria-label="Partida">
@@ -87,18 +78,28 @@
       <form method="dialog"><button class="outline-button" aria-label="Fechar ajuda">Fechar</button></form>
     </div>
     <ol class="rules">
-      <li>Jogue o desafio do dia, sorteie uma partida livre ou crie uma sala para duelar ao vivo.</li>
+      <li>Jogue o desafio do dia, sorteie uma partida livre ou crie uma sala ao vivo para 2 a 4 pessoas.</li>
       <li>Você tem 15 segundos para digitar e escolher uma opção. Respostas válidas rendem até 25 blocos. O jogo estima a raridade enquanto há poucas respostas do dia.</li>
       <li>A raridade vale para a pergunta da rodada. Respostas mais lembradas rendem poucos blocos.</li>
-      <li>Se os dois acertarem com a mesma resposta, ela vale metade. Erro ou tempo esgotado vale zero.</li>
+      <li>No duelo, quem repetir a mesma resposta certa de outra pessoa recebe metade dos blocos. Erro ou tempo esgotado vale zero.</li>
       <li>Depois de sete rodadas, vence quem tiver cavado mais blocos.</li>
     </ol>
     <p class="game-version">Perguntas baseadas no Minecraft Java 1.21.11.</p>
   </dialog>
 
+  <template id="miner-template">
+    <div class="miner-card">
+      <div class="miner-name"><i aria-hidden="true"></i><span class="player-name"></span><span class="miner-self" hidden>(você)</span></div>
+      <div class="depth"><strong></strong> <span>blocos</span><span class="altitude"></span></div>
+    </div>
+  </template>
+
   <template id="lobby-template">
-    <div class="room-line"><span>Sala</span><code data-code></code></div>
-    <h1 class="title compact" data-heading tabindex="-1"></h1>
+    <div class="room-line">
+      <span>Sala</span><code data-code></code>
+      <span id="room-count" role="status"></span>
+    </div>
+    <h1 class="title compact" data-heading tabindex="-1">Sala de duelo</h1>
     <p data-description></p>
     <div class="invite">
       <label for="invite-url">Link de convite</label>

@@ -4,6 +4,8 @@ import { categories, version } from "./catalog.js";
 const $ = selector => document.querySelector(selector);
 const game = $(".game");
 const panel = $("#panel-body");
+const miners = $(".miners");
+const minerTemplate = $("#miner-template");
 const home = panel.innerHTML;
 const storagePrefix = "filao.room.";
 const validCode = /^[A-Z2-9]{8}$/;
@@ -135,7 +137,7 @@ function showHome(code = "", nickname = "", challenge = "", goal = null) {
     const headings = {
       daily: ["Escavação do dia", `Edição de ${dayDisplay.format()}. As mesmas sete perguntas para todo mundo.`],
       random: ["Escavação livre", "Sete perguntas sorteadas para uma nova corrida até o fundo da mina."],
-      duel: ["Duelo na mina", "Convide um amigo. Vocês jogam as mesmas perguntas ao vivo."],
+      duel: ["Duelo na mina", "Monte uma sala para 2 a 4 pessoas e respondam às mesmas perguntas ao vivo."],
       challenge: ["Desafio recebido", goal === null
         ? "Jogue as mesmas sete perguntas que seu amigo compartilhou."
         : `Seu amigo cavou ${goal} blocos. Jogue as mesmas perguntas para tentar superar a marca.`]
@@ -259,17 +261,28 @@ async function poll() {
 
 function renderDepths() {
   const solo = game.dataset.play === "solo";
-  const depths = [0, 1].map(index => {
+  const count = solo ? 1 : Math.max(2, view?.players.length ?? 0);
+  if (miners.children.length !== count) {
+    miners.replaceChildren(...Array.from({ length: count }, (_, index) => {
+      const card = minerTemplate.content.firstElementChild.cloneNode(true);
+      card.dataset.seat = index;
+      return card;
+    }));
+    miners.dataset.seats = count;
+    miners.style.setProperty("--seats", count);
+  }
+  const depths = Array.from(miners.children, (card, index) => {
     const player = view?.players[index];
-    const name = solo ? "Você" : player?.name ?? `Jogador ${index + 1}`;
-    const self = !solo && player && view.you === index;
-    $(`#name-${index}`).textContent = self ? `${name} (você)` : name;
+    const name = solo ? "Você" : player?.name ?? "Vaga livre";
+    const label = card.querySelector(".player-name");
+    label.textContent = name;
+    label.title = name;
+    card.querySelector(".miner-self").hidden = solo || !player || view.you !== index;
     const depth = player?.depth ?? 0;
-    $(`#depth-${index}`).textContent = depth;
-    $(`#altitude-${index}`).textContent = `Y ${64 - depth}`;
+    card.querySelector("strong").textContent = depth;
+    card.querySelector(".altitude").textContent = `Y ${64 - depth}`;
     return depth;
   });
-  $(".miner-card.p2").hidden = solo;
   $("#layer").textContent = layerName(Math.max(...depths));
   setMineDepths(depths, {
     solo,
@@ -282,7 +295,7 @@ function render() {
   game.dataset.phase = view.phase;
   game.dataset.play = view.mode === "duel" ? "duel" : "solo";
   $("#leave").hidden = false;
-  const screen = `${view.phase}/${view.round}/${Boolean(view.players[1])}`;
+  const screen = `${view.phase}/${view.round}`;
   if (rendered !== screen) {
     const previous = rendered;
     rendered = screen;
@@ -310,12 +323,10 @@ function template(id) {
 
 function renderLobby() {
   template("lobby");
-  const hasOpponent = Boolean(view.players[1]);
   $("[data-code]").textContent = view.code;
-  $("[data-heading]").textContent = hasOpponent ? "Dupla a postos" : "Chame seu amigo";
-  $("[data-description]").textContent = hasOpponent
-    ? (view.you === 0 ? "Os dois jogadores entraram. Quando quiser, comece a escavação." : "A partida começa quando quem criou a sala der o sinal.")
-    : "Envie o link abaixo. Seu amigo pode entrar pelo navegador, inclusive no celular.";
+  $("[data-description]").textContent = view.you === 0
+    ? `Envie o mesmo link para até ${view.capacity - 1} amigos. Comece quando pelo menos duas pessoas estiverem na sala.`
+    : "A partida começa quando quem criou a sala der o sinal.";
   const invite = $("#invite-url");
   invite.value = urlFor(view.code).href;
   $("#copy-link").addEventListener("click", async () => {
@@ -439,7 +450,8 @@ function answerChoice() {
 
 function outcomeElement(index, detail, blocks) {
   const row = document.createElement("div");
-  row.className = index === 0 ? "outcome" : "outcome p2";
+  row.className = "outcome";
+  row.dataset.seat = index;
   const label = document.createElement("div");
   const name = document.createElement("strong");
   name.textContent = view.players[index].name + (view.mode === "duel" && view.you === index ? " (você)" : "");
@@ -523,20 +535,22 @@ function renderRound() {
 
 function renderFinish() {
   template("finish");
-  const depths = view.players.map(player => player.depth);
-  const tie = depths[0] === depths[1];
-  const winner = depths[0] > depths[1] ? 0 : 1;
+  const ranking = view.players.map((player, seat) => ({ ...player, seat })).sort((a, b) => b.depth - a.depth);
+  const best = ranking[0].depth;
   if (view.mode === "duel") {
-    $("[data-heading]").textContent = tie ? "Empate na mina!" : winner === view.you ? "Você venceu!" : `${view.players[winner].name} venceu!`;
-    $("[data-description]").textContent = tie
-      ? `Vocês dois cavaram ${depths[0]} blocos.`
-      : `${view.players[winner].name} chegou mais fundo, com ${depths[winner]} blocos cavados.`;
+    const winners = ranking.filter(player => player.depth === best);
+    const winner = winners[0];
+    const names = new Intl.ListFormat("pt-BR").format(winners.map(player => player.name));
+    $("[data-heading]").textContent = winners.length > 1 ? "Empate na mina!" :
+      winner.seat === view.you ? "Você venceu!" : `${winner.name} venceu!`;
+    const verb = winners.length > 1 ? "cavaram" : "cavou";
+    $("[data-description]").textContent = `${names} ${verb} ${best} ${best === 1 ? "bloco" : "blocos"} e ${winners.length > 1 ? "chegaram" : "chegou"} mais fundo.`;
   } else {
-    $("[data-heading]").textContent = `${depths[0]} ${depths[0] === 1 ? "bloco cavado" : "blocos cavados"}`;
-    $("[data-description]").textContent = `Você terminou em Y ${64 - depths[0]}, na camada ${layerName(depths[0]).toLowerCase()}.`;
+    $("[data-heading]").textContent = `${best} ${best === 1 ? "bloco cavado" : "blocos cavados"}`;
+    $("[data-description]").textContent = `Você terminou em Y ${64 - best}, na camada ${layerName(best).toLowerCase()}.`;
     if (challengeGoal !== null) {
-      const comparison = depths[0] === challengeGoal ? "Você igualou a marca." :
-        depths[0] > challengeGoal ? "Você superou a marca." : "A marca ficou com seu amigo.";
+      const comparison = best === challengeGoal ? "Você igualou a marca." :
+        best > challengeGoal ? "Você superou a marca." : "A marca ficou com seu amigo.";
       $("[data-description]").textContent += ` ${comparison} A meta era ${challengeGoal} blocos.`;
     }
     $("#share-challenge").hidden = false;
@@ -552,8 +566,15 @@ function renderFinish() {
       $("#round-summary").append(cell);
     }
   }
-  depths.forEach((depth, index) => {
-    $("#final-depths").append(outcomeElement(index, layerName(depth), `${depth} blocos`));
+  ranking.forEach(({ depth, seat }) => {
+    const row = outcomeElement(seat, layerName(depth), `${depth} ${depth === 1 ? "bloco" : "blocos"}`);
+    if (view.mode === "duel") {
+      const place = document.createElement("span");
+      place.className = "outcome-place";
+      place.textContent = `${ranking.findIndex(player => player.depth === depth) + 1}º`;
+      row.prepend(place);
+    }
+    $("#final-depths").append(row);
   });
   $("#rematch").addEventListener("click", () => act("start"));
 }
@@ -578,26 +599,33 @@ function syncControls() {
   if (!view) return;
   const busy = pending || roomEnded;
   if (view.phase === "lobby") {
+    const count = view.players.filter(Boolean).length;
+    const countLabel = `${count} de ${view.capacity} jogadores`;
+    const counter = $("#room-count");
+    if (counter.textContent !== countLabel) counter.textContent = countLabel;
     const start = $("#start");
-    start.disabled = busy || view.you !== 0 || !view.players[1];
-    start.textContent = !view.players[1] ? "Aguardando seu amigo…" : view.you !== 0 ? "Aguardando o início…" : "Começar duelo";
+    start.disabled = busy || view.you !== 0 || count < 2;
+    start.textContent = count < 2 ? "Aguardando jogadores…" : view.you !== 0 ? "Aguardando o início…" : "Começar duelo";
   }
   if (view.phase === "question") {
     const answered = view.answered[view.you];
-    const opponentDone = view.answered[1 - view.you];
+    const responses = view.answered.filter(Boolean).length;
     const form = $("#answer-form");
     form.hidden = answered;
     $("#search").disabled = roomEnded;
     $("#dig").disabled = busy || answered || !answerChoice();
-    $("#answer-status").hidden = !answered;
-    $("#answer-status").textContent = "Resposta enviada. Aguardando seu amigo…";
-    $(".timer").title = opponentDone ? "Seu amigo já respondeu." : "Tempo para responder";
+    const status = $("#answer-status");
+    status.hidden = !answered;
+    const reply = `Resposta enviada. ${responses} de ${view.players.length} jogadores responderam.`;
+    if (answered && status.textContent !== reply) status.textContent = reply;
   }
   if (view.phase === "reveal") {
     const button = $("#continue");
     const ready = view.ready[view.you];
     button.disabled = busy || ready;
-    button.textContent = ready ? "Aguardando seu amigo…" : view.round + 1 === view.rounds ? "Ver resultado" : "Próxima rodada";
+    const readied = view.ready.filter(Boolean).length;
+    button.textContent = ready ? `Aguardando jogadores… ${readied}/${view.players.length}` :
+      view.round + 1 === view.rounds ? "Ver resultado" : "Próxima rodada";
   }
   if (view.phase === "finished") {
     const rematch = $("#rematch");

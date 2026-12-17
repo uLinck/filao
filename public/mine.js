@@ -3,7 +3,7 @@ const hud = document.querySelector("#round-hud");
 const reward = document.querySelector("#round-reward");
 const ctx = canvas.getContext("2d");
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
-const colors = ["#b9ed79", "#8ee8ef"];
+const colors = ["#b9ed79", "#8ee8ef", "#ffca8a", "#dbb7ff"];
 const terrain = [
   { from: 0, name: "Superfície", rock: ["#684837", "#75513d", "#80573e", "#5a3a30"], ore: "#dfad78" },
   { from: 6, name: "Cascalho", rock: ["#635448", "#6b5d4d", "#756555", "#51443e"], ore: "#e1bb75" },
@@ -15,13 +15,12 @@ const terrain = [
 
 const blockHeight = 14;
 const blockWidth = 22;
-const laneWidth = 56;
 
 let width = canvas.width;
 let height = canvas.height;
 let overlayBottom = 0;
-let drawn = [0, 0];
-let targets = [0, 0];
+let drawn = [0];
+let targets = [0];
 let solo = true;
 let guides = false;
 let player = 0;
@@ -147,7 +146,7 @@ function glow(x, y, radius, color) {
   rect(x - radius, y - radius, radius * 2, radius * 2, light);
 }
 
-function drawGallery(x, floor, direction, span) {
+function drawGallery(x, floor, direction, span, laneWidth) {
   const left = direction < 0 ? x - laneWidth / 2 - span : x + laneWidth / 2;
   const outer = direction < 0 ? left : left + span - 6;
   rect(left, floor - 21, span, 21, "#202824");
@@ -161,7 +160,8 @@ function drawGallery(x, floor, direction, span) {
   rect(beam + 1, floor - 15, 3, 5, "#ffdb8a");
 }
 
-function drawLane(x, depth, surface, scale, index) {
+function drawLane(x, depth, surface, scale, index, spacing) {
+  const laneWidth = Math.min(56, spacing - 14);
   const end = surface + depth * scale;
   const left = x - laneWidth / 2;
   const opening = surface - 1;
@@ -172,26 +172,31 @@ function drawLane(x, depth, surface, scale, index) {
       const floor = surface + level * scale;
       if (floor - 24 > height) break;
       const direction = (level / galleryStep + index) % 2 ? -1 : 1;
-      const towardOtherLane = !solo && direction === (index === 0 ? 1 : -1);
-      const available = towardOtherLane ? width * .36 - laneWidth - 4 : width / 2 - laneWidth / 2;
+      const neighbor = index + direction;
+      const edgeDistance = direction < 0 ? x : width - x;
+      const available = neighbor >= 0 && neighbor < drawn.length
+        ? spacing - laneWidth - 4 : edgeDistance - laneWidth / 2 - 4;
       const span = Math.min(available, 37 + Math.round(random(index, level) * 43));
-      drawGallery(x, floor, direction, span);
+      if (span >= 18) drawGallery(x, floor, direction, span, laneWidth);
     }
 
     rect(left, opening, laneWidth, end - opening + 2, "#192721");
     rect(left, opening, 5, end - opening + 2, "#32382e");
     rect(left + laneWidth - 4, opening, 4, end - opening + 2, "#121c18");
-    rect(x - 15, opening, 2, end - opening, "#745640");
-    rect(x + 13, opening, 2, end - opening, "#745640");
+    const ladderWidth = Math.min(30, laneWidth - 12);
+    const ladderLeft = x - ladderWidth / 2;
+    rect(ladderLeft, opening, 2, end - opening, "#745640");
+    rect(ladderLeft + ladderWidth - 2, opening, 2, end - opening, "#745640");
 
     const firstRung = Math.max(0, Math.floor(-opening / 13));
     for (let rung = firstRung; opening + rung * 13 < Math.min(end, height + 13); rung++) {
       const y = opening + rung * 13;
-      rect(x - 15, y, 30, 2, "#81644a");
+      rect(ladderLeft, y, ladderWidth, 2, "#81644a");
       if (rung % 5 === 3 && y + 8 < end) {
-        glow(x + 20, y + 3, 17, "#ffb95c63");
-        rect(x + 19, y, 4, 6, "#d9954d");
-        rect(x + 20, y, 2, 4, "#fbe4a0");
+        const lamp = x + laneWidth / 2 - 7;
+        glow(lamp + 1, y + 3, 17, "#ffb95c63");
+        rect(lamp, y, 4, 6, "#d9954d");
+        rect(lamp + 1, y, 2, 4, "#fbe4a0");
       }
     }
     rect(left + 4, end + 2, laneWidth - 8, 2, colors[index]);
@@ -293,12 +298,13 @@ function render(time) {
   const anchor = Math.min(bottom, Math.max(top + 10, height * .49));
   const scale = Math.min(blockHeight, (bottom - top) / Math.max(1, far - near));
   const surface = Math.min(bottom - far * scale, Math.max(top - near * scale, anchor - drawn[cameraPlayer] * scale));
-  const lanes = solo ? [width / 2] : [width * .32, width * .68];
+  const spacing = width / (drawn.length + 1);
+  const lanes = drawn.map((_, index) => spacing * (index + 1));
 
   drawSky(surface);
   drawEarth(surface, scale);
   if (guides) drawRarityBands(surface, scale, targets[cameraPlayer]);
-  lanes.forEach((x, index) => drawLane(x, drawn[index], surface, scale, index));
+  lanes.forEach((x, index) => drawLane(x, drawn[index], surface, scale, index, spacing));
   lanes.forEach((x, index) => {
     const foot = surface + drawn[index] * scale;
     drawMiner(x, foot, index);
@@ -319,11 +325,12 @@ function refresh() {
 export function setMineDepths(depths, options = {}) {
   const nextSolo = options.solo ?? true;
   const nextGuides = options.guides ?? false;
-  const nextPlayer = options.player === 1 ? 1 : 0;
+  const nextPlayer = Math.max(0, Math.min(depths.length - 1, options.player ?? 0));
+  const changedSeats = depths.length !== targets.length;
   if (nextSolo === solo && nextGuides === guides && nextPlayer === player
-      && depths.every((depth, index) => depth === targets[index])) return;
+      && !changedSeats && depths.every((depth, index) => depth === targets[index])) return;
 
-  if (nextSolo !== solo || depths.some((depth, index) => depth < targets[index])) {
+  if (nextSolo !== solo || changedSeats || depths.some((depth, index) => depth < targets[index])) {
     drawn = [...depths];
   }
   targets = [...depths];
