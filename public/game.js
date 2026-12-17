@@ -1,0 +1,476 @@
+import { layerName, setMineDepths } from "./mine.js";
+
+const $ = selector => document.querySelector(selector);
+const game = $(".game");
+const panel = $("#panel-body");
+const home = panel.innerHTML;
+const storagePrefix = "filao.room.";
+const validCode = /^[A-Z2-9]{8}$/;
+const storage = {
+  get(key) {
+    try { return sessionStorage.getItem(key); } catch { return null; }
+  },
+  set(key, value) {
+    try { sessionStorage.setItem(key, value); } catch { /* The match can still run in this tab. */ }
+  }
+};
+const inviteCode = new URL(location.href).searchParams.get("sala")?.toUpperCase() ?? "";
+let view = null;
+let room = "";
+let key = null;
+let pending = false;
+let polling = false;
+let generation = 0;
+let requestNumber = 0;
+let rendered = "";
+let clockOffset = 0;
+let selected = "";
+let matches = [];
+let activeIndex = -1;
+let softFailures = 0;
+let roomEnded = false;
+
+function playerKey() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)),
+    byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function error(message = "") {
+  const element = $("#error");
+  element.textContent = message;
+  element.hidden = !message;
+}
+
+function urlFor(code) {
+  const url = new URL("/", location.href);
+  if (code) url.searchParams.set("sala", code);
+  return url;
+}
+
+async function request(action, code, token, details = {}) {
+  const url = action === "create" ? "/api/salas" : `/api/salas/${code}/${action}`;
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ key: token, ...details }),
+    signal: AbortSignal.timeout(6_000)
+  });
+  let data;
+  try { data = await response.json(); } catch { data = null; }
+  if (!response.ok || !data) {
+    const failure = new Error(data?.error ?? "Não foi possível conectar. Tente novamente.");
+    failure.status = response.status;
+    throw failure;
+  }
+  return data;
+}
+
+function applyView(data) {
+  view = data;
+  clockOffset = Date.now() - data.serverTime;
+  softFailures = 0;
+  $("#connection").hidden = true;
+  render();
+}
+
+function showHome(code = "", nickname = "") {
+  generation++;
+  pending = false;
+  view = null;
+  room = "";
+  key = null;
+  roomEnded = false;
+  rendered = "";
+  softFailures = 0;
+  game.dataset.phase = "home";
+  $("#connection").hidden = true;
+  $("#leave").hidden = true;
+  panel.innerHTML = home;
+  renderDepths();
+  error();
+
+  const form = $("#entrance");
+  const field = $("#room-code");
+  const toggle = $("#toggle-join");
+  const submit = $("#enter");
+  $("#nickname").value = nickname;
+  let joining = Boolean(code);
+  field.value = validCode.test(code) ? code : "";
+
+  function setJoinMode() {
+    $("#room-input").hidden = !joining;
+    field.disabled = !joining;
+    field.required = joining;
+    submit.textContent = joining ? "Entrar na sala" : "Criar sala";
+    toggle.textContent = joining ? "Quero criar uma sala" : "Tenho um código de convite";
+  }
+
+  toggle.addEventListener("click", () => {
+    joining = !joining;
+    if (!joining) history.replaceState(null, "", urlFor(""));
+    error();
+    setJoinMode();
+    if (joining) field.focus();
+  });
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (pending) return;
+    const code = field.value.trim().toUpperCase();
+    const name = $("#nickname").value.trim();
+    if (joining && !validCode.test(code)) {
+      error("Confira os oito caracteres do código da sala.");
+      field.focus();
+      return;
+    }
+    if (!name) {
+      error("Digite um apelido para entrar.");
+      $("#nickname").focus();
+      return;
+    }
+    error();
+    pending = true;
+    submit.disabled = true;
+    toggle.disabled = true;
+    const ticket = generation;
+    const token = joining ? storage.get(storagePrefix + code) ?? playerKey() : playerKey();
+    if (joining) storage.set(storagePrefix + code, token);
+    try {
+      const data = await request(joining ? "join" : "create", code, token, { name });
+      if (ticket === generation) connect(data, token);
+    } catch (failure) {
+      if (ticket === generation) error(failure.status ? failure.message : "Não foi possível conectar. Tente novamente.");
+    } finally {
+      if (ticket === generation) {
+        pending = false;
+        submit.disabled = false;
+        toggle.disabled = false;
+      }
+    }
+  });
+  setJoinMode();
+}
+
+function connect(data, token) {
+  generation++;
+  pending = false;
+  room = data.code;
+  key = token;
+  storage.set(storagePrefix + room, key);
+  history.replaceState(null, "", urlFor(room));
+  error();
+  applyView(data);
+}
+
+async function act(action, details = {}) {
+  if (pending || !view || roomEnded) return;
+  pending = true;
+  const ticket = generation;
+  const version = ++requestNumber;
+  syncControls();
+  error();
+  try {
+    const data = await request(action, room, key, { round: view.round, ...details });
+    if (ticket === generation && version === requestNumber) applyView(data);
+  } catch (failure) {
+    if (ticket === generation) error(failure.status ? failure.message : "A conexão falhou. Tente novamente.");
+  } finally {
+    if (ticket === generation) {
+      pending = false;
+      syncControls();
+      if (view && view.phase === "question") {
+        const search = $("#search");
+        if (search && !search.disabled && document.activeElement === document.body) search.focus();
+      }
+    }
+  }
+}
+
+async function poll() {
+  if (!room || !key || pending || polling || roomEnded) return;
+  polling = true;
+  const ticket = generation;
+  const version = ++requestNumber;
+  try {
+    const data = await request("state", room, key);
+    if (ticket === generation && version === requestNumber) applyView(data);
+  } catch (failure) {
+    if (ticket !== generation || version !== requestNumber) return;
+    if (failure.status === 404 || failure.status === 403) {
+      roomEnded = true;
+      $("#connection").hidden = true;
+      error(failure.message);
+      syncControls();
+    } else if (++softFailures >= 2) {
+      $("#connection").hidden = false;
+    }
+  } finally {
+    polling = false;
+  }
+}
+
+function renderDepths() {
+  const depths = [0, 1].map(index => {
+    const player = view?.players[index];
+    const name = player?.name ?? `Jogador ${index + 1}`;
+    const self = player && view.you === index;
+    $(`#name-${index}`).textContent = self ? `${name} (você)` : name;
+    $(`#depth-${index}`).textContent = player?.depth ?? 0;
+    return player?.depth ?? 0;
+  });
+  $("#layer").textContent = layerName(Math.max(...depths));
+  setMineDepths(depths);
+}
+
+function render() {
+  game.dataset.phase = view.phase;
+  $("#leave").hidden = false;
+  const screen = `${view.phase}/${view.round}/${Boolean(view.players[1])}`;
+  if (rendered !== screen) {
+    const previous = rendered;
+    rendered = screen;
+    error();
+    if (view.phase === "lobby") renderLobby();
+    if (view.phase === "question" || view.phase === "reveal") renderRound();
+    if (view.phase === "finished") renderFinish();
+    if (view.phase !== "lobby" || !previous) {
+      const target = view.phase === "question" && matchMedia("(pointer: fine) and (min-width: 781px)").matches
+        ? $("#search") : $("[data-heading]");
+      target?.focus({ preventScroll: true });
+    }
+  }
+  renderDepths();
+  syncControls();
+  updateTimer();
+}
+
+function template(id) {
+  panel.replaceChildren($(`#${id}-template`).content.cloneNode(true));
+}
+
+function renderLobby() {
+  template("lobby");
+  const hasOpponent = Boolean(view.players[1]);
+  $("[data-code]").textContent = view.code;
+  $("[data-heading]").textContent = hasOpponent ? "Dupla a postos" : "Chame seu amigo";
+  $("[data-description]").textContent = hasOpponent
+    ? (view.you === 0 ? "Os dois jogadores entraram. Quando quiser, comece a escavação." : "A partida começa quando quem criou a sala der o sinal.")
+    : "Envie o link abaixo. Seu amigo pode entrar pelo navegador, inclusive no celular.";
+  const invite = $("#invite-url");
+  invite.value = urlFor(view.code).href;
+  $("#copy-link").addEventListener("click", async () => {
+    const status = $("#copy-status");
+    try {
+      await navigator.clipboard.writeText(invite.value);
+      status.textContent = "Link copiado!";
+    } catch {
+      invite.focus();
+      invite.select();
+      status.textContent = "Link selecionado. Copie para enviar.";
+    }
+  });
+  invite.addEventListener("focus", () => invite.select());
+  $("#start").addEventListener("click", () => act("start"));
+}
+
+function normalized(value) {
+  return value.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("pt-BR").trim();
+}
+
+function rebuildOptions() {
+  const input = $("#search");
+  const search = normalized(input.value);
+  const terms = search.split(/\s+/).filter(Boolean);
+  matches = view.question.options.filter(option => {
+    const name = normalized(option);
+    return terms.every(term => name.includes(term));
+  });
+  activeIndex = -1;
+  const list = $("#suggestions");
+  list.replaceChildren();
+  matches.forEach((name, index) => {
+    const option = document.createElement("div");
+    option.className = "suggestion";
+    option.id = `option-${index}`;
+    option.setAttribute("role", "option");
+    option.setAttribute("aria-selected", String(selected === name));
+    option.textContent = name;
+    option.addEventListener("pointerdown", event => {
+      if (event.pointerType === "mouse") event.preventDefault();
+    });
+    option.addEventListener("click", () => selectOption(name));
+    list.append(option);
+  });
+  if (matches.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "no-results";
+    empty.textContent = "Nenhuma opção com esse nome.";
+    list.append(empty);
+  }
+  input.removeAttribute("aria-activedescendant");
+  input.setAttribute("aria-expanded", String(matches.length > 0));
+  list.scrollTop = 0;
+}
+
+function selectOption(name) {
+  if (pending || roomEnded || view.answered[view.you]) return;
+  selected = name;
+  $("#search").value = name;
+  rebuildOptions();
+  syncControls();
+}
+
+function setupAnswer() {
+  selected = "";
+  const input = $("#search");
+  rebuildOptions();
+  input.addEventListener("input", () => {
+    selected = "";
+    rebuildOptions();
+    syncControls();
+  });
+  input.addEventListener("keydown", event => {
+    if (!["ArrowDown", "ArrowUp"].includes(event.key) || !matches.length) return;
+    event.preventDefault();
+    input.removeAttribute("aria-activedescendant");
+    $(".suggestion.active")?.classList.remove("active");
+    activeIndex = event.key === "ArrowDown"
+      ? Math.min(matches.length - 1, activeIndex + 1)
+      : activeIndex <= 0 ? matches.length - 1 : activeIndex - 1;
+    const option = $(`#option-${activeIndex}`);
+    option.classList.add("active");
+    input.setAttribute("aria-activedescendant", option.id);
+    option.scrollIntoView({ block: "nearest" });
+    syncControls();
+  });
+  $("#answer-form").addEventListener("submit", event => {
+    event.preventDefault();
+    const name = answerChoice();
+    if (name) act("answer", { answer: name });
+  });
+}
+
+function answerChoice() {
+  const search = normalized($("#search").value);
+  return matches[activeIndex] || selected || matches.find(option => normalized(option) === search)
+    || (search && matches.length === 1 ? matches[0] : "");
+}
+
+function outcomeElement(index, detail, blocks) {
+  const row = document.createElement("div");
+  row.className = index === 0 ? "outcome" : "outcome p2";
+  const label = document.createElement("div");
+  const name = document.createElement("strong");
+  name.textContent = view.players[index].name + (view.you === index ? " (você)" : "");
+  const description = document.createElement("small");
+  description.textContent = detail;
+  label.append(name, description);
+  const score = document.createElement("b");
+  score.textContent = blocks;
+  row.append(label, score);
+  return row;
+}
+
+function renderRound() {
+  template("round");
+  $("[data-round]").textContent = `Rodada ${view.round + 1} de ${view.rounds}`;
+  const segments = $(".segments");
+  for (let index = 0; index < view.rounds; index++) {
+    const tick = document.createElement("i");
+    if (index <= view.round) tick.className = index === view.round ? "current" : "done";
+    segments.append(tick);
+  }
+  $("[data-category]").textContent = view.question.category;
+  $("[data-heading]").textContent = view.question.prompt;
+  if (view.phase === "question") {
+    setupAnswer();
+    return;
+  }
+  $("#answer-form").hidden = true;
+  $("#reveal").hidden = false;
+  for (const [index, result] of view.results.entries()) {
+    let detail = result.name;
+    if (result.kind === "timeout") detail = "Tempo esgotado";
+    if (result.kind === "wrong") detail += " · fora da categoria";
+    if (result.kind === "duplicate") detail += " · resposta repetida";
+    $("#outcomes").append(outcomeElement(index, detail, `+${result.blocks}`));
+  }
+  $("#examples").textContent = `Respostas menos óbvias: ${view.rareExamples.join(" e ")}.`;
+  $("#continue").addEventListener("click", () => act("ready"));
+}
+
+function renderFinish() {
+  template("finish");
+  const depths = view.players.map(player => player.depth);
+  const tie = depths[0] === depths[1];
+  const winner = depths[0] > depths[1] ? 0 : 1;
+  $("[data-heading]").textContent = tie ? "Empate na mina!" : winner === view.you ? "Você venceu!" : `${view.players[winner].name} venceu!`;
+  $("[data-description]").textContent = tie
+    ? `Vocês dois cavaram ${depths[0]} blocos.`
+    : `${view.players[winner].name} chegou mais fundo, com ${depths[winner]} blocos cavados.`;
+  depths.forEach((depth, index) => {
+    $("#final-depths").append(outcomeElement(index, layerName(depth), `${depth} blocos`));
+  });
+  $("#rematch").addEventListener("click", () => act("start"));
+}
+
+function syncControls() {
+  if (!view) return;
+  const busy = pending || roomEnded;
+  if (view.phase === "lobby") {
+    const start = $("#start");
+    start.disabled = busy || view.you !== 0 || !view.players[1];
+    start.textContent = !view.players[1] ? "Aguardando seu amigo…" : view.you !== 0 ? "Aguardando o início…" : "Começar duelo";
+  }
+  if (view.phase === "question") {
+    const answered = view.answered[view.you];
+    const opponentDone = view.answered[1 - view.you];
+    const form = $("#answer-form");
+    form.hidden = answered;
+    $("#search").disabled = roomEnded;
+    $("#dig").disabled = busy || answered || !answerChoice();
+    $("#answer-status").hidden = !answered;
+    $("#answer-status").textContent = "Resposta enviada. Aguardando seu amigo…";
+    $(".timer").title = opponentDone ? "Seu amigo já respondeu." : "Tempo para responder";
+  }
+  if (view.phase === "reveal") {
+    const button = $("#continue");
+    const ready = view.ready[view.you];
+    button.disabled = busy || ready;
+    button.textContent = ready ? "Aguardando seu amigo…" : view.round + 1 === view.rounds ? "Ver resultado" : "Próxima rodada";
+  }
+  if (view.phase === "finished") {
+    const rematch = $("#rematch");
+    rematch.disabled = busy || view.you !== 0;
+    rematch.textContent = view.you === 0 ? "Jogar de novo" : "Aguardando revanche…";
+  }
+}
+
+function updateTimer() {
+  const timer = $("#seconds");
+  if (!timer || !view?.deadline) return;
+  const seconds = Math.max(0, Math.ceil((view.deadline + clockOffset - Date.now()) / 1_000));
+  timer.textContent = seconds;
+  timer.parentElement.classList.toggle("urgent", seconds <= 5);
+}
+
+$("#help").addEventListener("click", () => $("#instructions").showModal());
+$("#leave").addEventListener("click", () => {
+  const nickname = view?.players[view.you]?.name;
+  history.replaceState(null, "", urlFor(""));
+  showHome("", nickname);
+  $("#nickname").focus();
+});
+document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+setInterval(poll, 950);
+setInterval(updateTimer, 150);
+
+showHome(inviteCode);
+const rememberedKey = validCode.test(inviteCode) && storage.get(storagePrefix + inviteCode);
+if (rememberedKey) {
+  const ticket = generation;
+  request("state", inviteCode, rememberedKey).then(data => {
+    if (ticket === generation && !pending) connect(data, rememberedKey);
+  }).catch(failure => {
+    if (ticket === generation && !pending && failure.status === 404) error(failure.message);
+  });
+}
