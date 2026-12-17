@@ -1,12 +1,15 @@
 import { createServer } from "node:http";
 import { DatabaseSync } from "node:sqlite";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { Readable } from "node:stream";
 
 import worker from "./dist/server/index.js";
 
 const sqlite = new DatabaseSync(":memory:");
-sqlite.exec(readFileSync(new URL("./drizzle/0000_salas.sql", import.meta.url), "utf8"));
+const migrations = new URL("./drizzle/", import.meta.url);
+for (const name of readdirSync(migrations).filter(name => name.endsWith(".sql")).sort()) {
+  sqlite.exec(readFileSync(new URL(name, migrations), "utf8"));
+}
 const db = {
   prepare(sql) {
     return {
@@ -14,7 +17,8 @@ const db = {
         const statement = sqlite.prepare(sql);
         return {
           run: () => ({ meta: { changes: statement.run(...args).changes } }),
-          first: () => statement.get(...args)
+          first: () => statement.get(...args),
+          all: () => ({ results: statement.all(...args) })
         };
       }
     };
@@ -34,4 +38,6 @@ const server = createServer(async (incoming, outgoing) => {
   outgoing.end(Buffer.from(await response.arrayBuffer()));
 });
 
-server.listen(port, "0.0.0.0", () => console.log(`Filão disponível em http://127.0.0.1:${port}`));
+server.listen(port, "0.0.0.0", () => {
+  console.log(`Filão disponível em http://127.0.0.1:${server.address().port}`);
+});

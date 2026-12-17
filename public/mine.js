@@ -1,30 +1,39 @@
 const canvas = document.querySelector("#shaft");
+const hud = document.querySelector("#round-hud");
+const reward = document.querySelector("#round-reward");
 const ctx = canvas.getContext("2d");
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
 const colors = ["#b9ed79", "#8ee8ef"];
 const terrain = [
-  { from: 0, name: "Superfície", rock: ["#795038", "#895c3e", "#986945", "#613e2c"] },
-  { from: 6, name: "Cascalho", rock: ["#655a49", "#6c6351", "#514d40", "#756958"] },
-  { from: 19, name: "Pedra", rock: ["#4e5250", "#575d56", "#444c49", "#64695f"] },
-  { from: 45, name: "Ardósia", rock: ["#3e404b", "#454953", "#363841", "#515661"] },
-  { from: 82, name: "Basalto", rock: ["#3b343c", "#4d414a", "#322d34", "#56474e"] },
-  { from: 120, name: "Magma", rock: ["#543035", "#65373b", "#48292c", "#733f3c"] }
+  { from: 0, name: "Superfície", rock: ["#684837", "#75513d", "#80573e", "#5a3a30"], ore: "#dfad78" },
+  { from: 6, name: "Cascalho", rock: ["#635448", "#6b5d4d", "#756555", "#51443e"], ore: "#e1bb75" },
+  { from: 19, name: "Pedra", rock: ["#4f5550", "#5a6059", "#626762", "#404945"], ore: "#a0d599" },
+  { from: 45, name: "Ardósia", rock: ["#404852", "#46515a", "#515d66", "#343c46"], ore: "#82cfba" },
+  { from: 82, name: "Basalto", rock: ["#464052", "#4d465a", "#574d62", "#393447"], ore: "#bf9be4" },
+  { from: 120, name: "Magma", rock: ["#53383a", "#603d3e", "#6a4746", "#462c33"], ore: "#f0a073" }
 ];
-const oreColors = [null, "#c1a16f", "#8eb084", "#7cc1af", "#b08dd5", "#e89262"];
-const width = 480;
-const ground = 81;
-const lanes = [158, 322];
-let height = 344;
+
+const blockHeight = 14;
+const blockWidth = 22;
+const laneWidth = 56;
+
+let width = canvas.width;
+let height = canvas.height;
+let overlayBottom = 0;
 let drawn = [0, 0];
 let targets = [0, 0];
-let viewTop = 0;
-let viewScale = 1;
+let solo = true;
+let guides = false;
+let player = 0;
 let frame = 0;
 let previousTime = 0;
 
 function rect(x, y, w, h, color) {
+  if (w <= 0 || h <= 0) return;
   ctx.fillStyle = color;
-  ctx.fillRect(Math.floor(x), Math.floor(y), Math.ceil(w), Math.ceil(h));
+  const left = Math.floor(x);
+  const top = Math.floor(y);
+  ctx.fillRect(left, top, Math.ceil(x + w) - left, Math.ceil(y + h) - top);
 }
 
 function random(x, y) {
@@ -34,197 +43,315 @@ function random(x, y) {
 
 function stratum(depth) {
   for (let index = terrain.length - 1; index > 0; index--) {
-    if (depth >= terrain[index].from) return index;
+    if (depth >= terrain[index].from) return terrain[index];
   }
-  return 0;
+  return terrain[0];
 }
 
 export function layerName(depth) {
-  return terrain[stratum(depth)].name;
+  return stratum(depth).name;
 }
 
-function mountain(points, offset, color) {
-  const block = 8;
-  for (let x = 0; x < width; x += block) {
-    const segment = Math.min(points.length - 2, Math.floor(x / 48));
-    const part = (x - segment * 48) / 48;
-    const top = offset + points[segment] * (1 - part) + points[segment + 1] * part;
-    const y = Math.round(top / 4) * 4;
-    rect(x, y, block, ground - y, color);
+function mountain(surface, silhouette, tint) {
+  for (let x = 0; x < width; x += 8) {
+    const point = x * (silhouette.length - 1) / width;
+    const index = Math.floor(point);
+    const distance = point - index;
+    const peak = silhouette[index] * (1 - distance) + silhouette[index + 1] * distance;
+    const top = surface - Math.round(peak / 4) * 4;
+    rect(x, top, 8, surface - top, tint);
   }
 }
 
-function tree(x, y, size) {
-  rect(x - 2, y - size * 5, 5, size * 5, "#795539");
-  rect(x + 1, y - size * 5, 2, size * 5, "#553e2c");
-  rect(x - size * 2, y - size * 5, size * 4, size * 2, "#42633a");
-  rect(x - size * 1.5, y - size * 6, size * 3, size * 2, "#5c8443");
-  rect(x - size, y - size * 7, size * 2, size * 2, "#78a34f");
-  rect(x + size * .6, y - size * 4, size * 1.3, size, "#375636");
+function cloud(x, y, size, light) {
+  rect(x, y + 6, size, 6, light);
+  rect(x + 7, y, size * .63, 7, light);
+  rect(x + 13, y - 4, size * .32, 4, light);
 }
 
-function drawSky() {
-  rect(0, 0, width, ground, "#79bbce");
-  rect(0, 37, width, ground - 37, "#a0ccd0");
-  rect(61, 11, 26, 26, "#fae9ac");
-  rect(61, 11, 26, 4, "#fff3cc");
-  rect(146, 17, 60, 8, "#e4eee4");
-  rect(157, 12, 29, 7, "#e4eee4");
-  rect(345, 10, 47, 7, "#e4eee4");
-  rect(361, 6, 21, 6, "#e4eee4");
-  mountain([46, 39, 52, 37, 32, 51, 57, 37, 28, 43, 39], 0, "#6e9a8b");
-  mountain([20, 31, 15, 20, 41, 46, 25, 19, 34, 28, 13], 31, "#547a59");
-  tree(48, 79, 6);
-  tree(73, 79, 4);
-  tree(393, 79, 6);
-  tree(419, 79, 8);
-  tree(446, 79, 5);
+function tree(x, surface, size) {
+  rect(x - 2, surface - size * 4, 5, size * 4, "#4d3e35");
+  for (let tier = 0; tier < 4; tier++) {
+    const spread = (tier + 1) * size * .65;
+    const y = surface - size * (6 - tier);
+    rect(x - spread, y, spread * 2 + 1, size + 1, "#304e43");
+    rect(x - spread, y, spread + 1, size - 1, "#42705a");
+  }
+}
+
+function drawSky(surface) {
+  if (surface < 0) return;
+  const sky = ctx.createLinearGradient(0, surface - height * .7, 0, surface);
+  sky.addColorStop(0, "#4d8094");
+  sky.addColorStop(.65, "#8fb8b9");
+  sky.addColorStop(1, "#ddc696");
+  rect(0, 0, width, surface, sky);
+
+  const sunX = Math.floor(width * .19);
+  const sunY = surface - height * .48;
+  rect(sunX + 4, sunY, 20, 28, "#f7dda0");
+  rect(sunX, sunY + 4, 28, 20, "#f7dda0");
+  rect(sunX + 4, sunY + 2, 20, 4, "#fff0c2");
+
+  cloud(width * .65, surface - height * .47, 57, "#d4ddd0");
+  cloud(width * .34, surface - height * .37, 44, "#c3d3c7");
+  cloud(width * .10, surface - height * .30, 39, "#d9d9bf");
+  mountain(surface, [77, 127, 106, 53, 91, 114, 85, 129, 72], "#6c878d");
+  mountain(surface, [46, 62, 29, 55, 43, 22, 46, 71, 40], "#476d67");
+
+  tree(width * .06, surface, 8);
+  tree(width * .15, surface, 6);
+  tree(width * .25, surface, 5);
+  tree(width * .78, surface, 5);
+  tree(width * .87, surface, 8);
+  tree(width * .96, surface, 6);
+}
+
+function mineral(x, y, tint) {
+  rect(x + 2, y, 4, 3, tint);
+  rect(x, y + 3, 7, 4, tint);
+  rect(x + 2, y + 1, 2, 3, "#fff2be");
+  rect(x + 7, y + 7, 3, 2, tint);
+  rect(x - 3, y + 8, 2, 2, tint);
+}
+
+function drawEarth(surface, scale) {
+  const firstRow = Math.max(0, Math.floor(-surface / blockHeight));
+  const lastRow = Math.ceil((height - surface) / blockHeight);
+  for (let row = firstRow; row < lastRow; row++) {
+    const top = surface + row * blockHeight;
+    const offset = row % 2 ? blockWidth / 2 : 0;
+    for (let col = -1; col * blockWidth + offset < width; col++) {
+      const x = col * blockWidth + offset;
+      const { rock, ore } = stratum((row * blockHeight) / scale + 2 * random(col, 4));
+      const texture = random(col, row);
+      rect(x, top, blockWidth, blockHeight, rock[Math.floor(texture * rock.length)]);
+      rect(x, top + blockHeight - 1, blockWidth, 1, rock[3]);
+      if (texture > .27) rect(x + 2, top + 2, 8, 1, rock[2]);
+      if (texture < .72) rect(x + 12, top + 8, 5, 2, rock[3]);
+      if (texture > .93) mineral(x + 8, top + 3, ore);
+    }
+  }
+  if (surface < 0) return;
   for (let x = 0; x < width; x += 8) {
     const grass = random(x, 1);
-    rect(x, ground - grass * 3, 8, 6, grass > .55 ? "#9bb855" : "#668b42");
-    if (grass > .8) rect(x + 2, ground - 6, 2, 6, "#bdcf64");
+    rect(x, surface - 3, 8, 5, grass > .55 ? "#91aa5c" : "#6f9254");
+    if (grass > .8) rect(x + 2, surface - 7, 2, 5, "#b6c870");
   }
 }
 
-function mineral(x, y, tint, scale, seed) {
-  const step = Math.max(1, Math.round(scale / 7));
-  const size = step * 2;
-  rect(x, y + step, size + step, size, tint);
-  rect(x + step, y, size, size, tint);
-  rect(x + step, y, step, step, "#d1d8a9");
-  if (seed > .96) rect(x + size * 2, y + size, size, size, tint);
+function glow(x, y, radius, color) {
+  const light = ctx.createRadialGradient(x, y, 0, x, y, radius);
+  light.addColorStop(0, color);
+  light.addColorStop(1, "transparent");
+  rect(x - radius, y - radius, radius * 2, radius * 2, light);
 }
 
-function drawEarth(worldY, block) {
-  const first = Math.max(0, Math.floor((viewTop - ground) / block));
-  const last = Math.ceil((viewTop + height - ground) / block);
-  const tileWidth = 17;
-  for (let row = first; row <= last; row++) {
-    const y = worldY + row * block;
-    for (let col = 0; col <= width / tileWidth; col++) {
-      const depth = Math.max(0, row + Math.floor(3 * random(col, 4)));
-      const index = stratum(depth);
-      const rock = terrain[index].rock;
-      const value = random(col, row);
-      const x = col * tileWidth;
-      rect(x, y, tileWidth, Math.ceil(block), rock[Math.floor(value * rock.length)]);
-      if (value > .32) rect(x + 2, y + block * .26, 4 + value * 5, 2, rock[3]);
-      if (value < .35 && block > 4) rect(x + 8, y + block * .62, 3, 2, rock[0]);
-      if (value > .925 && index) mineral(x + 5, y + block * .2, oreColors[index], block, value);
-    }
-  }
+function drawGallery(x, floor, direction, span) {
+  const left = direction < 0 ? x - laneWidth / 2 - span : x + laneWidth / 2;
+  const outer = direction < 0 ? left : left + span - 6;
+  rect(left, floor - 21, span, 21, "#202824");
+  rect(left, floor - 24, span - 2, 4, "#252d27");
+  rect(left, floor - 3, span, 3, "#393c31");
+  rect(outer, floor - 20, 6, 17, "#333831");
+  const beam = direction < 0 ? left + span - 11 : left + 7;
+  rect(beam, floor - 22, 4, 19, "#745842");
+  rect(beam - 3, floor - 22, 10, 3, "#8b6c4c");
+  glow(beam + 2, floor - 13, 16, "#f5ae5570");
+  rect(beam + 1, floor - 15, 3, 5, "#ffdb8a");
 }
 
-function miner(x, y, index) {
-  const tint = colors[index];
-  const left = x - 11;
-  const top = y - 28;
-  rect(left - 2, top - 1, 24, 29, "#161a17");
-  rect(left + 3, top, 15, 4, tint);
-  rect(left, top + 4, 22, 5, tint);
-  rect(left + 13, top + 3, 5, 5, "#fff6b8");
-  rect(left + 4, top + 9, 14, 8, "#be9874");
-  rect(left + 11, top + 10, 5, 2, "#242a24");
-  rect(left + 1, top + 17, 20, 5, tint);
-  rect(left + 4, top + 17, 4, 7, "#526343");
-  rect(left + 14, top + 17, 4, 7, "#526343");
-  rect(left + 3, top + 23, 7, 5, "#a0a38b");
-  rect(left + 13, top + 23, 7, 5, "#a0a38b");
-}
-
-function drawLane(x, depth, block, index, y) {
-  const end = y + depth * block;
-  const mouth = y + 3;
+function drawLane(x, depth, surface, scale, index) {
+  const end = surface + depth * scale;
+  const left = x - laneWidth / 2;
+  const opening = surface - 1;
   if (depth > 0) {
-    rect(x - 19, mouth, 39, Math.max(0, end - mouth + 4), "#232925");
-    rect(x - 19, mouth, 3, Math.max(0, end - mouth + 4), "#30372b");
-    rect(x + 16, mouth, 3, Math.max(0, end - mouth + 4), "#181e1a");
-    rect(x - 12, mouth, 2, Math.max(0, end - mouth), "#6e5840");
-    rect(x + 10, mouth, 2, Math.max(0, end - mouth), "#6e5840");
-    const firstRung = Math.max(0, Math.floor((viewTop - ground) / 10));
-    for (let rung = firstRung; mouth + rung * 10 < end; rung++) {
-      rect(x - 12, mouth + rung * 10, 24, 2, "#6e5840");
-      if (rung % 5 === 2 && mouth + rung * 10 + 8 < end) {
-        const lampY = mouth + rung * 10 + 1;
-        rect(x + 12, lampY + 1, 2, 7, "#a46d40");
-        rect(x + 11, lampY, 4, 4, "#f5bb56");
-        rect(x + 12, lampY - 1, 2, 3, "#fceaa2");
+    const galleryStep = 12 * Math.max(1, Math.ceil(32 / (scale * 12)));
+    const firstGallery = Math.max(galleryStep, Math.ceil((-surface - 6) / (scale * galleryStep)) * galleryStep);
+    for (let level = firstGallery; level <= depth; level += galleryStep) {
+      const floor = surface + level * scale;
+      if (floor - 24 > height) break;
+      const direction = (level / galleryStep + index) % 2 ? -1 : 1;
+      const towardOtherLane = !solo && direction === (index === 0 ? 1 : -1);
+      const available = towardOtherLane ? width * .36 - laneWidth - 4 : width / 2 - laneWidth / 2;
+      const span = Math.min(available, 37 + Math.round(random(index, level) * 43));
+      drawGallery(x, floor, direction, span);
+    }
+
+    rect(left, opening, laneWidth, end - opening + 2, "#192721");
+    rect(left, opening, 5, end - opening + 2, "#32382e");
+    rect(left + laneWidth - 4, opening, 4, end - opening + 2, "#121c18");
+    rect(x - 15, opening, 2, end - opening, "#745640");
+    rect(x + 13, opening, 2, end - opening, "#745640");
+
+    const firstRung = Math.max(0, Math.floor(-opening / 13));
+    for (let rung = firstRung; opening + rung * 13 < Math.min(end, height + 13); rung++) {
+      const y = opening + rung * 13;
+      rect(x - 15, y, 30, 2, "#81644a");
+      if (rung % 5 === 3 && y + 8 < end) {
+        glow(x + 20, y + 3, 17, "#ffb95c63");
+        rect(x + 19, y, 4, 6, "#d9954d");
+        rect(x + 20, y, 2, 4, "#fbe4a0");
       }
     }
-    rect(x - 17, end + 2, 34, 2, colors[index]);
+    rect(left + 4, end + 2, laneWidth - 8, 2, colors[index]);
   }
-  rect(x - 26, y - 5, 52, 5, "#a68b5d");
-  rect(x - 23, y, 5, 7, "#846a46");
-  rect(x + 18, y, 5, 7, "#846a46");
-  if (Math.abs(targets[index] - depth) > .4) {
-    for (let speck = 0; speck < 8; speck++) {
-      const seed = random(speck, Math.floor(depth));
-      rect(x + (seed - .5) * 53, end - 6 - random(speck, 8) * 26, 2, 2, colors[index]);
-    }
+
+  if (surface >= -12) {
+    rect(left - 4, surface - 4, laneWidth + 8, 4, "#aa885a");
+    rect(left - 3, surface, 5, 8, "#77573e");
+    rect(left + laneWidth - 2, surface, 5, 8, "#77573e");
   }
-  miner(x, end, index);
 }
 
-function drawRuler(y, block) {
-  rect(20, Math.max(0, y + 8), 1, height - Math.max(0, y + 8), "#9cab8c");
+function drawMiner(x, foot, index) {
+  const tint = colors[index];
+  const top = foot - 35;
+  const lit = solo || index === player;
+  glow(x + 8, top + 9, lit ? 46 : 31, lit ? "#ffdd9670" : "#ffdd963d");
+  rect(x - 12, foot + 1, 24, 3, "#17231d");
+  rect(x - 10, top + 3, 21, 9, "#213029");
+  rect(x - 8, top, 17, 5, tint);
+  rect(x - 12, top + 5, 24, 5, tint);
+  rect(x - 8, top + 10, 16, 10, "#c18a65");
+  rect(x - 8, top + 10, 4, 10, "#926149");
+  rect(x + 3, top + 12, 3, 3, "#2b3023");
+  rect(x + 5, top + 4, 5, 5, "#fff2b6");
+  rect(x - 10, top + 20, 21, 9, tint);
+  rect(x - 12, top + 22, 5, 9, "#baa16e");
+  rect(x - 5, top + 20, 4, 9, "#435647");
+  rect(x + 4, top + 20, 4, 9, "#435647");
+  rect(x - 8, top + 29, 16, 5, "#3f5144");
+  rect(x - 9, foot - 3, 8, 4, "#292e29");
+  rect(x + 2, foot - 3, 8, 4, "#292e29");
+  rect(x + 11, top + 23, 5, 5, "#c18a65");
+  rect(x + 15, top + 16, 3, 14, "#8b694d");
+  rect(x + 12, top + 16, 12, 3, "#d7dcd1");
+  rect(x + 22, top + 18, 3, 4, "#a0aea5");
+}
+
+function drawSparks(x, foot, index) {
+  const distance = targets[index] - drawn[index];
+  if (motion.matches || distance <= .1) return;
+  const seed = Math.floor(drawn[index] * 2);
+  const tint = colors[index];
+  for (let speck = 0; speck < 9; speck++) {
+    const spread = (random(speck, seed) - .5) * 65;
+    const y = foot + 4 - random(speck + 9, seed) * 38;
+    rect(x + spread, y, speck % 3 === 0 ? 3 : 2, 2, speck % 2 ? tint : "#edbd82");
+  }
+}
+
+function drawRuler(surface, scale) {
+  const tickTop = Math.max(overlayBottom + 8, surface, 12);
+  const tickBottom = height - 10;
+  const step = Math.max(10, Math.ceil(30 / (scale * 10)) * 10);
+  const firstTick = Math.max(0, Math.ceil((tickTop - surface) / (scale * step)) * step);
+  rect(9, tickTop, 1, tickBottom - tickTop, "#adba9c7d");
   ctx.font = "10px monospace";
-  const firstTick = Math.max(0, Math.ceil((viewTop - ground) / (block * 10)) * 10);
-  for (let depth = firstTick; y + depth * block < height; depth += 10) {
-    const tick = y + depth * block + 8;
-    rect(20, tick, 9, 1, "#b5bf9e");
-    ctx.fillStyle = "#e0e4cd";
-    ctx.fillText(String(depth).padStart(2, "0"), 34, tick + 4);
+  for (let depth = firstTick; surface + depth * scale < tickBottom; depth += step) {
+    const y = surface + depth * scale;
+    const text = String(depth);
+    rect(9, y, 6, 1, "#cfdbba");
+    rect(16, y - 6, 8 + text.length * 6, 12, "#1b2926");
+    ctx.fillStyle = "#edf0dd";
+    ctx.fillText(text, 20, Math.round(y) + 3);
+  }
+}
+
+function drawRarityBands(surface, scale, origin) {
+  const tiers = [
+    { blocks: 8, label: "Incomum", color: "#f1ce80" },
+    { blocks: 12, label: "Rara", color: "#83d9dc" },
+    { blocks: 16, label: "Épica", color: "#d4a9e9" }
+  ];
+  ctx.font = "10px monospace";
+  for (const { blocks, label, color } of tiers) {
+    const y = surface + (origin + blocks) * scale;
+    if (y < overlayBottom + 24 || y > height - 14) continue;
+    for (let x = 26; x < width - 15; x += 10) rect(x, y, 4, 1, color);
+    const text = `${label} +${blocks}`;
+    const textWidth = Math.ceil(ctx.measureText(text).width);
+    rect(width - textWidth - 20, y - 7, textWidth + 8, 15, "#1b2926");
+    ctx.fillStyle = color;
+    ctx.fillText(text, width - textWidth - 16, Math.round(y) + 4);
   }
 }
 
 function render(time) {
   frame = 0;
-  const pace = motion.matches ? 1 : Math.min(1, 1 - Math.exp(-Math.min(time - previousTime, 35) / 175));
+  const pace = 1 - Math.exp(-Math.max(0, Math.min(time - previousTime, 40)) / 125);
   previousTime = time;
-  drawn = drawn.map((value, index) => Math.abs(value - targets[index]) < .03
+  drawn = drawn.map((value, index) => motion.matches || Math.abs(value - targets[index]) < .04
     ? targets[index] : value + (targets[index] - value) * pace);
-  const deepest = Math.max(...drawn);
-  const shallowest = Math.min(...drawn);
-  const preferredScale = Math.min(9, Math.max(1.25, (height - 112) / Math.max(1, deepest - shallowest)));
-  const scroll = Math.max(0, ground + deepest * preferredScale - height + 42);
-  viewScale = Math.abs(viewScale - preferredScale) < .03 ? preferredScale : viewScale + (preferredScale - viewScale) * pace;
-  viewTop = Math.abs(viewTop - scroll) < .5 ? scroll : viewTop + (scroll - viewTop) * pace;
-  const y = ground - viewTop;
-  rect(0, 0, width, height, "#283e39");
-  if (y > 0) {
-    ctx.save();
-    ctx.translate(0, -Math.floor(viewTop));
-    drawSky();
-    ctx.restore();
-  }
-  drawEarth(y, viewScale);
-  if (y > 0) rect(0, y, width, 3, "#8db64e");
-  lanes.forEach((x, index) => drawLane(x, drawn[index], viewScale, index, y));
-  drawRuler(y, viewScale);
-  if (drawn.some((value, index) => value !== targets[index]) || viewScale !== preferredScale || viewTop !== scroll) {
+
+  const near = solo ? drawn[0] : Math.min(...drawn);
+  const far = solo ? drawn[0] : Math.max(...drawn);
+  const cameraPlayer = solo ? 0 : player;
+  const top = Math.min(height * .72, Math.max(height * .26, overlayBottom + 42));
+  const bottom = height - 25;
+  const anchor = Math.min(bottom, Math.max(top + 10, height * .49));
+  const scale = Math.min(blockHeight, (bottom - top) / Math.max(1, far - near));
+  const surface = Math.min(bottom - far * scale, Math.max(top - near * scale, anchor - drawn[cameraPlayer] * scale));
+  const lanes = solo ? [width / 2] : [width * .32, width * .68];
+
+  drawSky(surface);
+  drawEarth(surface, scale);
+  if (guides) drawRarityBands(surface, scale, targets[cameraPlayer]);
+  lanes.forEach((x, index) => drawLane(x, drawn[index], surface, scale, index));
+  lanes.forEach((x, index) => {
+    const foot = surface + drawn[index] * scale;
+    drawMiner(x, foot, index);
+    drawSparks(x, foot, index);
+  });
+  if (guides) drawRuler(surface, scale);
+  if (lanes.some((_, index) => drawn[index] !== targets[index])) {
     frame = requestAnimationFrame(render);
   }
 }
 
 function refresh() {
-  if (!frame) {
-    previousTime = performance.now();
-    frame = requestAnimationFrame(render);
-  }
+  if (frame) return;
+  previousTime = performance.now();
+  frame = requestAnimationFrame(render);
 }
 
-export function setMineDepths(depths) {
-  if (depths.some((depth, index) => depth !== targets[index])) {
-    targets = depths;
-    refresh();
-  }
-}
+export function setMineDepths(depths, options = {}) {
+  const nextSolo = options.solo ?? true;
+  const nextGuides = options.guides ?? false;
+  const nextPlayer = options.player === 1 ? 1 : 0;
+  if (nextSolo === solo && nextGuides === guides && nextPlayer === player
+      && depths.every((depth, index) => depth === targets[index])) return;
 
-new ResizeObserver(([entry]) => {
-  const size = entry.contentRect;
-  if (size.width <= 0) return;
-  height = Math.round(size.height * width / size.width);
-  canvas.width = width;
-  canvas.height = height;
+  if (nextSolo !== solo || depths.some((depth, index) => depth < targets[index])) {
+    drawn = [...depths];
+  }
+  targets = [...depths];
+  solo = nextSolo;
+  guides = nextGuides;
+  player = nextPlayer;
   refresh();
-}).observe(canvas);
+}
+
+const observer = new ResizeObserver(entries => {
+  for (const entry of entries) {
+    if (entry.target !== canvas) continue;
+    const size = entry.contentRect;
+    if (size.width <= 0 || size.height <= 0) continue;
+    width = Math.max(240, Math.min(480, Math.round(size.width)));
+    height = Math.round(size.height * width / size.width);
+    canvas.width = width;
+    canvas.height = height;
+  }
+  if (canvas.clientWidth > 0) {
+    overlayBottom = Math.max(...[hud, reward]
+      .filter(element => !element.hidden)
+      .map(element => element.offsetTop + element.offsetHeight), 0) * width / canvas.clientWidth;
+  }
+  refresh();
+});
+observer.observe(canvas);
+observer.observe(hud);
+observer.observe(reward);
+motion.addEventListener("change", refresh);
+refresh();

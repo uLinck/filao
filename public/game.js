@@ -15,7 +15,16 @@ const storage = {
     try { sessionStorage.setItem(key, value); } catch { /* The match can still run in this tab. */ }
   }
 };
-const inviteCode = new URL(location.href).searchParams.get("sala")?.toUpperCase() ?? "";
+const hud = $("#round-hud");
+const reward = $("#round-reward");
+const params = new URL(location.href).searchParams;
+const inviteCode = params.get("sala")?.toUpperCase() ?? "";
+const resumeCode = params.get("partida")?.toUpperCase() ?? inviteCode;
+const sharedSeed = params.get("desafio");
+const initialChallenge = /^(?:dia-\d{8}|livre-[A-Z2-9]{8})$/.test(sharedSeed) ? sharedSeed : "";
+const dayDisplay = new Intl.DateTimeFormat("pt-BR", {
+  timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit"
+});
 let view = null;
 let room = "";
 let key = null;
@@ -30,6 +39,13 @@ let matches = [];
 let activeIndex = -1;
 let softFailures = 0;
 let roomEnded = false;
+let challengeGoal = null;
+
+function validGoal(value) {
+  if (!/^\d{1,3}$/.test(value ?? "")) return null;
+  const blocks = Number(value);
+  return blocks <= 175 ? blocks : null;
+}
 
 function playerKey() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)),
@@ -42,9 +58,9 @@ function error(message = "") {
   element.hidden = !message;
 }
 
-function urlFor(code) {
+function urlFor(code, field = "sala") {
   const url = new URL("/", location.href);
-  if (code) url.searchParams.set("sala", code);
+  if (code) url.searchParams.set(field, code);
   return url;
 }
 
@@ -74,38 +90,67 @@ function applyView(data) {
   render();
 }
 
-function showHome(code = "", nickname = "") {
+function showHome(code = "", nickname = "", challenge = "", goal = null) {
   generation++;
   pending = false;
   view = null;
   room = "";
   key = null;
   roomEnded = false;
+  challengeGoal = null;
   rendered = "";
   softFailures = 0;
   game.dataset.phase = "home";
+  hud.hidden = true;
+  hud.replaceChildren();
+  reward.hidden = true;
   $("#connection").hidden = true;
   $("#leave").hidden = true;
   panel.innerHTML = home;
-  renderDepths();
   error();
 
   const form = $("#entrance");
   const field = $("#room-code");
   const toggle = $("#toggle-join");
   const submit = $("#enter");
-  $("#nickname").value = nickname;
+  const nameField = $("#nickname");
+  const modes = Array.from(document.querySelectorAll("[data-mode]"));
+  nameField.value = nickname;
   let joining = Boolean(code);
+  let mode = joining ? "duel" : challenge ? "challenge" : "daily";
   field.value = validCode.test(code) ? code : "";
 
   function setJoinMode() {
-    $("#room-input").hidden = !joining;
-    field.disabled = !joining;
-    field.required = joining;
-    submit.textContent = joining ? "Entrar na sala" : "Criar sala";
+    const duel = mode === "duel";
+    game.dataset.play = duel ? "duel" : "solo";
+    for (const button of modes) button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
+    $("#name-input").hidden = !duel;
+    nameField.disabled = !duel;
+    $("#room-input").hidden = !duel || !joining;
+    field.disabled = !duel || !joining;
+    field.required = duel && joining;
+    toggle.hidden = !duel;
+    submit.textContent = duel ? (joining ? "Entrar na sala" : "Criar sala") : "Iniciar escavação";
     toggle.textContent = joining ? "Quero criar uma sala" : "Tenho um código de convite";
+    const headings = {
+      daily: ["Escavação do dia", `Edição de ${dayDisplay.format()}. As mesmas sete perguntas para todo mundo.`],
+      random: ["Escavação livre", "Sete perguntas sorteadas para uma nova corrida até o fundo da mina."],
+      duel: ["Duelo na mina", "Convide um amigo. Vocês jogam as mesmas perguntas ao vivo."],
+      challenge: ["Desafio recebido", goal === null
+        ? "Jogue as mesmas sete perguntas que seu amigo compartilhou."
+        : `Seu amigo cavou ${goal} blocos. Jogue as mesmas perguntas para tentar superar a marca.`]
+    };
+    [$("#mode-heading").textContent, $("#mode-description").textContent] = headings[mode];
+    renderDepths();
   }
 
+  for (const button of modes) button.addEventListener("click", () => {
+    if (pending) return;
+    mode = button.dataset.mode;
+    joining = mode === "duel" && validCode.test(field.value);
+    error();
+    setJoinMode();
+  });
   toggle.addEventListener("click", () => {
     joining = !joining;
     if (!joining) history.replaceState(null, "", urlFor(""));
@@ -117,15 +162,15 @@ function showHome(code = "", nickname = "") {
     event.preventDefault();
     if (pending) return;
     const code = field.value.trim().toUpperCase();
-    const name = $("#nickname").value.trim();
+    const name = nameField.value.trim();
     if (joining && !validCode.test(code)) {
       error("Confira os oito caracteres do código da sala.");
       field.focus();
       return;
     }
-    if (!name) {
+    if (mode === "duel" && !name) {
       error("Digite um apelido para entrar.");
-      $("#nickname").focus();
+      nameField.focus();
       return;
     }
     error();
@@ -136,8 +181,8 @@ function showHome(code = "", nickname = "") {
     const token = joining ? storage.get(storagePrefix + code) ?? playerKey() : playerKey();
     if (joining) storage.set(storagePrefix + code, token);
     try {
-      const data = await request(joining ? "join" : "create", code, token, { name });
-      if (ticket === generation) connect(data, token);
+      const data = await request(joining ? "join" : "create", code, token, { name, mode, challenge });
+      if (ticket === generation) connect(data, token, mode === "challenge" ? goal : null);
     } catch (failure) {
       if (ticket === generation) error(failure.status ? failure.message : "Não foi possível conectar. Tente novamente.");
     } finally {
@@ -151,13 +196,15 @@ function showHome(code = "", nickname = "") {
   setJoinMode();
 }
 
-function connect(data, token) {
+function connect(data, token, goal = null) {
   generation++;
   pending = false;
   room = data.code;
   key = token;
   storage.set(storagePrefix + room, key);
-  history.replaceState(null, "", urlFor(room));
+  challengeGoal = goal ?? validGoal(storage.get(storagePrefix + room + ".goal"));
+  if (challengeGoal !== null) storage.set(storagePrefix + room + ".goal", String(challengeGoal));
+  history.replaceState(null, "", urlFor(room, data.mode === "duel" ? "sala" : "partida"));
   error();
   applyView(data);
 }
@@ -188,6 +235,7 @@ async function act(action, details = {}) {
 
 async function poll() {
   if (!room || !key || pending || polling || roomEnded) return;
+  if (view.mode !== "duel" && (view.phase !== "question" || Date.now() < view.deadline + clockOffset)) return;
   polling = true;
   const ticket = generation;
   const version = ++requestNumber;
@@ -210,32 +258,44 @@ async function poll() {
 }
 
 function renderDepths() {
+  const solo = game.dataset.play === "solo";
   const depths = [0, 1].map(index => {
     const player = view?.players[index];
-    const name = player?.name ?? `Jogador ${index + 1}`;
-    const self = player && view.you === index;
+    const name = solo ? "Você" : player?.name ?? `Jogador ${index + 1}`;
+    const self = !solo && player && view.you === index;
     $(`#name-${index}`).textContent = self ? `${name} (você)` : name;
-    $(`#depth-${index}`).textContent = player?.depth ?? 0;
-    return player?.depth ?? 0;
+    const depth = player?.depth ?? 0;
+    $(`#depth-${index}`).textContent = depth;
+    $(`#altitude-${index}`).textContent = `Y ${64 - depth}`;
+    return depth;
   });
+  $(".miner-card.p2").hidden = solo;
   $("#layer").textContent = layerName(Math.max(...depths));
-  setMineDepths(depths);
+  setMineDepths(depths, {
+    solo,
+    guides: view?.phase === "question",
+    player: view?.you ?? 0
+  });
 }
 
 function render() {
   game.dataset.phase = view.phase;
+  game.dataset.play = view.mode === "duel" ? "duel" : "solo";
   $("#leave").hidden = false;
   const screen = `${view.phase}/${view.round}/${Boolean(view.players[1])}`;
   if (rendered !== screen) {
     const previous = rendered;
     rendered = screen;
     error();
+    hud.hidden = true;
+    hud.replaceChildren();
+    reward.hidden = true;
     if (view.phase === "lobby") renderLobby();
     if (view.phase === "question" || view.phase === "reveal") renderRound();
     if (view.phase === "finished") renderFinish();
     if (view.phase !== "lobby" || !previous) {
-      const target = view.phase === "question" && matchMedia("(pointer: fine) and (min-width: 781px)").matches
-        ? $("#search") : $("[data-heading]");
+      const target = view.phase === "question" && matchMedia("(pointer: fine)").matches
+        ? $("#search") : view.phase === "reveal" ? $("#continue") : $("[data-heading]");
       target?.focus({ preventScroll: true });
     }
   }
@@ -323,8 +383,16 @@ function selectOption(name) {
   if (pending || roomEnded || view.answered[view.you]) return;
   selected = name;
   $("#search").value = name;
-  rebuildOptions();
+  dismissSuggestions();
   syncControls();
+}
+
+function dismissSuggestions() {
+  activeIndex = -1;
+  $("#suggestions").hidden = true;
+  $("#search-status").hidden = true;
+  $("#search").setAttribute("aria-expanded", "false");
+  $("#search").removeAttribute("aria-activedescendant");
 }
 
 function setupAnswer() {
@@ -337,7 +405,13 @@ function setupAnswer() {
     syncControls();
   });
   input.addEventListener("keydown", event => {
-    if (!["ArrowDown", "ArrowUp"].includes(event.key) || !matches.length) return;
+    if (event.key === "Escape" && !$("#suggestions").hidden) {
+      event.preventDefault();
+      dismissSuggestions();
+      syncControls();
+      return;
+    }
+    if (!["ArrowDown", "ArrowUp"].includes(event.key) || !matches.length || $("#suggestions").hidden) return;
     event.preventDefault();
     input.removeAttribute("aria-activedescendant");
     $(".suggestion.active")?.classList.remove("active");
@@ -368,7 +442,7 @@ function outcomeElement(index, detail, blocks) {
   row.className = index === 0 ? "outcome" : "outcome p2";
   const label = document.createElement("div");
   const name = document.createElement("strong");
-  name.textContent = view.players[index].name + (view.you === index ? " (você)" : "");
+  name.textContent = view.players[index].name + (view.mode === "duel" && view.you === index ? " (você)" : "");
   const description = document.createElement("small");
   description.textContent = detail;
   label.append(name, description);
@@ -378,15 +452,55 @@ function outcomeElement(index, detail, blocks) {
   return row;
 }
 
+function rarityName(blocks) {
+  if (blocks >= 25) return "Lendária";
+  if (blocks >= 16) return "Épica";
+  if (blocks >= 12) return "Rara";
+  if (blocks >= 8) return "Incomum";
+  return "Comum";
+}
+
+function showReward(result) {
+  reward.hidden = false;
+  reward.className = `round-reward ${result.blocks ? "gain" : "no-gain"}`;
+  const headline = document.createElement("strong");
+  if (result.blocks) headline.textContent = `+${result.blocks} ${result.blocks === 1 ? "bloco" : "blocos"}`;
+  else headline.textContent = result.kind === "timeout" ? "Tempo esgotado" : "Resposta incorreta";
+  const rarity = document.createElement("span");
+  rarity.textContent = result.kind === "duplicate" ? "Resposta repetida" : result.blocks ? rarityName(result.blocks) : "0 blocos";
+  reward.replaceChildren(headline, rarity);
+}
+
+function renderInsights() {
+  if (!view.insights) {
+    $("#insights").hidden = true;
+    $("#examples").textContent = `Respostas menos óbvias: ${view.rareExamples.join(" e ")}.`;
+    return;
+  }
+  const { common, rare, estimated, sampled } = view.insights;
+  const visibleAnswers = new Set([...common, ...rare].map(entry => entry.name));
+  const frequent = common.slice(0, Math.ceil(visibleAnswers.size / 2));
+  const lessFrequent = rare.filter(entry => !frequent.some(known => known.name === entry.name));
+  $("#common-heading").textContent = estimated ? "Mais óbvias" : "Mais escolhidas";
+  $("#rare-heading").textContent = estimated ? "Menos óbvias" : "Pouco lembradas";
+  for (const [selector, entries] of [["#common-answers", frequent], ["#rare-answers", lessFrequent]]) {
+    const list = $(selector);
+    list.parentElement.hidden = !entries.length;
+    for (const entry of entries) {
+      const item = document.createElement("li");
+      item.textContent = entry.percent === undefined ? entry.name : `${entry.name} · ${entry.percent}%`;
+      list.append(item);
+    }
+  }
+  $("#examples").textContent = estimated ? "Raridade estimada enquanto há poucas respostas."
+    : `Raridade calculada com ${sampled} respostas válidas do dia.`;
+}
+
 function renderRound() {
   template("round");
+  hud.replaceChildren($("#hud-template").content.cloneNode(true));
+  hud.hidden = false;
   $("[data-round]").textContent = `Rodada ${view.round + 1} de ${view.rounds}`;
-  const segments = $(".segments");
-  for (let index = 0; index < view.rounds; index++) {
-    const tick = document.createElement("i");
-    if (index <= view.round) tick.className = index === view.round ? "current" : "done";
-    segments.append(tick);
-  }
   $("[data-category]").textContent = view.question.category;
   $("[data-heading]").textContent = view.question.prompt;
   if (view.phase === "question") {
@@ -395,6 +509,7 @@ function renderRound() {
   }
   $("#answer-form").hidden = true;
   $("#reveal").hidden = false;
+  showReward(view.results[view.you]);
   for (const [index, result] of view.results.entries()) {
     let detail = result.name;
     if (result.kind === "timeout") detail = "Tempo esgotado";
@@ -402,7 +517,7 @@ function renderRound() {
     if (result.kind === "duplicate") detail += " · resposta repetida";
     $("#outcomes").append(outcomeElement(index, detail, `+${result.blocks}`));
   }
-  $("#examples").textContent = `Respostas menos óbvias: ${view.rareExamples.join(" e ")}.`;
+  renderInsights();
   $("#continue").addEventListener("click", () => act("ready"));
 }
 
@@ -411,14 +526,52 @@ function renderFinish() {
   const depths = view.players.map(player => player.depth);
   const tie = depths[0] === depths[1];
   const winner = depths[0] > depths[1] ? 0 : 1;
-  $("[data-heading]").textContent = tie ? "Empate na mina!" : winner === view.you ? "Você venceu!" : `${view.players[winner].name} venceu!`;
-  $("[data-description]").textContent = tie
-    ? `Vocês dois cavaram ${depths[0]} blocos.`
-    : `${view.players[winner].name} chegou mais fundo, com ${depths[winner]} blocos cavados.`;
+  if (view.mode === "duel") {
+    $("[data-heading]").textContent = tie ? "Empate na mina!" : winner === view.you ? "Você venceu!" : `${view.players[winner].name} venceu!`;
+    $("[data-description]").textContent = tie
+      ? `Vocês dois cavaram ${depths[0]} blocos.`
+      : `${view.players[winner].name} chegou mais fundo, com ${depths[winner]} blocos cavados.`;
+  } else {
+    $("[data-heading]").textContent = `${depths[0]} ${depths[0] === 1 ? "bloco cavado" : "blocos cavados"}`;
+    $("[data-description]").textContent = `Você terminou em Y ${64 - depths[0]}, na camada ${layerName(depths[0]).toLowerCase()}.`;
+    if (challengeGoal !== null) {
+      const comparison = depths[0] === challengeGoal ? "Você igualou a marca." :
+        depths[0] > challengeGoal ? "Você superou a marca." : "A marca ficou com seu amigo.";
+      $("[data-description]").textContent += ` ${comparison} A meta era ${challengeGoal} blocos.`;
+    }
+    $("#share-challenge").hidden = false;
+    $("#share-challenge").addEventListener("click", shareChallenge);
+    $("#round-summary").hidden = !view.history.length;
+    const top = Math.max(1, ...view.history.map(results => results[0]));
+    for (const [index, results] of view.history.entries()) {
+      const depth = results[0];
+      const cell = document.createElement("div");
+      cell.setAttribute("aria-label", `Rodada ${index + 1}: ${depth} blocos`);
+      cell.style.setProperty("--fill", `${depth * 100 / top}%`);
+      cell.textContent = depth;
+      $("#round-summary").append(cell);
+    }
+  }
   depths.forEach((depth, index) => {
     $("#final-depths").append(outcomeElement(index, layerName(depth), `${depth} blocos`));
   });
   $("#rematch").addEventListener("click", () => act("start"));
+}
+
+async function shareChallenge() {
+  const url = urlFor(view.challenge, "desafio");
+  url.searchParams.set("meta", view.players[0].depth);
+  const status = $("#share-status");
+  status.hidden = false;
+  try {
+    await navigator.clipboard.writeText(url.href);
+    status.textContent = "Link do desafio copiado.";
+  } catch {
+    const link = document.createElement("a");
+    link.href = url.href;
+    link.textContent = "Link do desafio";
+    status.replaceChildren(link);
+  }
 }
 
 function syncControls() {
@@ -449,16 +602,21 @@ function syncControls() {
   if (view.phase === "finished") {
     const rematch = $("#rematch");
     rematch.disabled = busy || view.you !== 0;
-    rematch.textContent = view.you === 0 ? "Jogar de novo" : "Aguardando revanche…";
+    rematch.textContent = view.you === 0 ? (view.mode === "random" ? "Sortear nova partida" : "Jogar de novo") : "Aguardando revanche…";
   }
 }
 
 function updateTimer() {
   const timer = $("#seconds");
-  if (!timer || !view?.deadline) return;
-  const seconds = Math.max(0, Math.ceil((view.deadline + clockOffset - Date.now()) / 1_000));
-  timer.textContent = seconds;
+  if (!timer || hud.hidden) return;
+  const remaining = view.phase === "question"
+    ? Math.min(15, Math.max(0, view.deadline + clockOffset - Date.now()) / 1_000)
+    : 0;
+  const seconds = Math.ceil(remaining);
+  if (timer.textContent !== String(seconds)) timer.textContent = seconds;
   timer.parentElement.classList.toggle("urgent", seconds <= 5);
+  $("#time-bar").value = remaining;
+  $("#time-bar").classList.toggle("urgent", seconds <= 5);
 }
 
 $("#help").addEventListener("click", () => $("#instructions").showModal());
@@ -466,17 +624,17 @@ $("#leave").addEventListener("click", () => {
   const nickname = view?.players[view.you]?.name;
   history.replaceState(null, "", urlFor(""));
   showHome("", nickname);
-  $("#nickname").focus();
+  $("#enter").focus();
 });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
 setInterval(poll, 950);
 setInterval(updateTimer, 150);
 
-showHome(inviteCode);
-const rememberedKey = validCode.test(inviteCode) && storage.get(storagePrefix + inviteCode);
+showHome(inviteCode, "", initialChallenge, initialChallenge ? validGoal(params.get("meta")) : null);
+const rememberedKey = validCode.test(resumeCode) && storage.get(storagePrefix + resumeCode);
 if (rememberedKey) {
   const ticket = generation;
-  request("state", inviteCode, rememberedKey).then(data => {
+  request("state", resumeCode, rememberedKey).then(data => {
     if (ticket === generation && !pending) connect(data, rememberedKey);
   }).catch(failure => {
     if (ticket === generation && !pending && failure.status === 404) error(failure.message);

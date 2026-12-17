@@ -2725,7 +2725,7 @@
   "prompts": [
     {
       "category": "Itens",
-      "prompt": "Você fez papel com cana-de-açúcar. O que pode fabricar na bancada usando esse papel?",
+      "prompt": "Você fez papel de cana. O que dá para fabricar com ele?",
       "scores": {
         "Livro": 4,
         "Figura para Estandarte de Bordadura Dentada": 24,
@@ -2738,7 +2738,7 @@
     },
     {
       "category": "Itens",
-      "prompt": "Sobrou linha depois da luta com aranhas. Qual receita usa linha diretamente?",
+      "prompt": "Uma aranha deixou linha. O que dá para fabricar com ela?",
       "scores": {
         "Arco": 4,
         "Trouxa": 24,
@@ -2753,7 +2753,7 @@
     },
     {
       "category": "Itens",
-      "prompt": "Você fundiu cobre bruto. O que pode fabricar usando os lingotes de cobre?",
+      "prompt": "Após fundir cobre, o que dá para fabricar com os lingotes?",
       "scores": {
         "Pincel": 16,
         "Machado de Cobre": 24,
@@ -2779,7 +2779,7 @@
     },
     {
       "category": "Itens",
-      "prompt": "Você abriu um geodo e coletou fragmentos de ametista. Qual receita usa esses fragmentos?",
+      "prompt": "Você achou um geodo. O que dá para fabricar com fragmentos de ametista?",
       "scores": {
         "Bloco de Ametista": 12,
         "Sensor de Sculk Calibrado": 24,
@@ -2789,7 +2789,7 @@
     },
     {
       "category": "Itens",
-      "prompt": "Depois de fundir areia, você quer usar o vidro comum numa receita. O que pode fazer?",
+      "prompt": "Você fundiu areia. O que dá para fabricar com o vidro comum?",
       "scores": {
         "Sinalizador": 12,
         "Arreio Preto": 24,
@@ -2833,7 +2833,7 @@
     },
     {
       "category": "Itens",
-      "prompt": "Você voltou da mina com redstone. Qual item usa pó de redstone na bancada?",
+      "prompt": "Você voltou da mina com pó de redstone. Qual receita usa esse pó?",
       "scores": {
         "Relógio": 24,
         "Bússola": 12,
@@ -2862,7 +2862,7 @@
     },
     {
       "category": "Itens",
-      "prompt": "Você aparou uma colmeia com tesoura. Qual receita usa o favo de mel colhido?",
+      "prompt": "Você aparou uma colmeia. O que dá para fabricar com o favo de mel?",
       "scores": {
         "Colmeia Artificial": 12,
         "Vela": 4,
@@ -2931,7 +2931,7 @@
     },
     {
       "category": "Itens",
-      "prompt": "Você tem obsidiana além da necessária para o portal. Qual receita usa esse bloco?",
+      "prompt": "Sobrou obsidiana do portal. O que dá para fabricar com ela?",
       "scores": {
         "Sinalizador": 21,
         "Mesa de Encantamentos": 4,
@@ -2940,7 +2940,7 @@
     },
     {
       "category": "Itens",
-      "prompt": "Você extraiu blocos de minério com Toque suave. Qual material metálico pode obter fundindo esses blocos?",
+      "prompt": "Você minerou com Toque suave. Qual metal pode obter fundindo os blocos de minério?",
       "scores": {
         "Lingote de Cobre": 12,
         "Lingote de Ouro": 8,
@@ -2950,7 +2950,7 @@
     },
     {
       "category": "Itens",
-      "prompt": "O creeper deixou pólvora. Qual item você pode fazer na bancada usando essa pólvora?",
+      "prompt": "Um creeper deixou pólvora. O que dá para fabricar com ela?",
       "scores": {
         "Fogo de Artifício": 14,
         "Bola de Fogo": 24,
@@ -2959,7 +2959,7 @@
     },
     {
       "category": "Itens",
-      "prompt": "Pegou ferro de uma fornalha? Escolha uma receita que consome lingote de ferro diretamente.",
+      "prompt": "Você fundiu ferro. O que dá para fabricar usando o lingote?",
       "scores": {
         "Trilho Ativador": 24,
         "Bigorna": 24,
@@ -3003,7 +3003,7 @@
     },
     {
       "category": "Itens",
-      "prompt": "Você tem pepitas de ouro. Escolha uma receita que usa essas pepitas diretamente.",
+      "prompt": "Você juntou pepitas de ouro. Qual receita usa as pepitas diretamente?",
       "scores": {
         "Fatia de Melancia Reluzente": 21,
         "Cenoura Dourada": 14,
@@ -3012,7 +3012,7 @@
     },
     {
       "category": "Itens",
-      "prompt": "Você colocou um bloco de cobre novo no cortador de pedras. Qual bloco pode sair dele?",
+      "prompt": "Qual bloco o cortador de pedras faz com um bloco de cobre novo?",
       "scores": {
         "Cobre Cinzelado": 24,
         "Grade de Cobre": 24,
@@ -3023,7 +3023,7 @@
     },
     {
       "category": "Comidas",
-      "prompt": "A pescaria rendeu bacalhau e salmão crus. Qual comida você pode tirar da fornalha?",
+      "prompt": "Você pescou bacalhau e salmão. Qual comida dá para fazer na fornalha?",
       "scores": {
         "Bacalhau Assado": 14,
         "Salmão Assado": 4
@@ -3031,7 +3031,7 @@
     },
     {
       "category": "Comidas",
-      "prompt": "A fornalha está abastecida e você precisa de comida. Qual carne pronta ela pode produzir?",
+      "prompt": "Seu estoque tem carne crua. Qual carne pronta você pode tirar da fornalha?",
       "scores": {
         "Bife": 4,
         "Frango Assado": 12,
@@ -3042,7 +3042,7 @@
     },
     {
       "category": "Comidas",
-      "prompt": "Você levou tigelas na expedição. Qual refeição pode preparar usando uma tigela vazia?",
+      "prompt": "Você levou tigelas na expedição. Qual refeição leva uma tigela vazia?",
       "scores": {
         "Sopa de Beterraba": 12,
         "Ensopado de Cogumelos": 4,
@@ -3052,7 +3052,7 @@
     },
     {
       "category": "Comidas",
-      "prompt": "A horta rendeu cenouras. Qual comida você consegue preparar usando uma cenoura na bancada?",
+      "prompt": "A horta rendeu cenouras. Qual comida dá para preparar com elas na bancada?",
       "scores": {
         "Cenoura Dourada": 4,
         "Ensopado de Coelho": 14
@@ -3060,7 +3060,7 @@
     },
     {
       "category": "Comidas",
-      "prompt": "O trigo cresceu perto da sua base. Qual comida usa trigo na receita?",
+      "prompt": "Você colheu trigo. Qual comida usa trigo na receita?",
       "scores": {
         "Pão": 4,
         "Bolo": 14,
@@ -3069,7 +3069,7 @@
     },
     {
       "category": "Comidas",
-      "prompt": "Você quer fabricar uma sobremesa com açúcar na bancada. Qual comida pode fazer?",
+      "prompt": "Qual sobremesa dá para preparar com açúcar na bancada?",
       "scores": {
         "Bolo": 4,
         "Torta de Abóbora": 14
@@ -3077,7 +3077,7 @@
     },
     {
       "category": "Blocos",
-      "prompt": "Você quer ativar um sinalizador. Qual bloco pode usar na pirâmide embaixo dele?",
+      "prompt": "Qual bloco funciona na pirâmide que ativa um sinalizador?",
       "scores": {
         "Bloco de Netherita": 24,
         "Bloco de Esmeralda": 16,
@@ -3088,7 +3088,7 @@
     },
     {
       "category": "Blocos",
-      "prompt": "Você abriu um túnel na pedra cinza do mundo normal. Qual minério pode encontrar nessa pedra?",
+      "prompt": "Você cavou na pedra cinza. Qual minério pode aparecer nela?",
       "scores": {
         "Minério de Carvão": 8,
         "Minério de Cobre": 24,
@@ -3102,7 +3102,7 @@
     },
     {
       "category": "Blocos",
-      "prompt": "Você precisa reforçar um conduíte com uma armação submersa. Qual bloco funciona nessa armação?",
+      "prompt": "Vai montar um conduíte submerso. Qual bloco funciona na armação?",
       "scores": {
         "Prismarinho": 4,
         "Tijolos de Prismarinho": 24,
@@ -3112,7 +3112,7 @@
     },
     {
       "category": "Blocos",
-      "prompt": "Você retirou o apoio de um material granular durante a escavação. Qual destes blocos pode despencar?",
+      "prompt": "Tirou o apoio durante a escavação. Qual bloco granular pode despencar?",
       "scores": {
         "Areia": 4,
         "Cascalho": 8,
@@ -3139,7 +3139,7 @@
     },
     {
       "category": "Blocos",
-      "prompt": "Está abrindo um túnel no Nether. Escolha uma das rochas que forma o terreno dessa dimensão.",
+      "prompt": "Você abriu um túnel no Nether. Qual rocha forma o terreno?",
       "scores": {
         "Netherrack": 4,
         "Basalto": 14,
@@ -3148,7 +3148,7 @@
     },
     {
       "category": "Blocos",
-      "prompt": "Você quer fazer um piso de lã para abafar os passos perto de um sensor de sculk. Qual bloco de lã pode usar?",
+      "prompt": "Perto de um sensor de sculk, qual bloco de lã pode abafar seus passos?",
       "scores": {
         "Lã Branca": 4,
         "Lã Laranja": 24,
@@ -3170,7 +3170,7 @@
     },
     {
       "category": "Blocos",
-      "prompt": "Você quer atravessar água mais rápido de barco. Qual bloco de gelo pode colocar no chão da pista?",
+      "prompt": "Vai fazer uma pista de barco. Qual bloco de gelo pode usar?",
       "scores": {
         "Gelo": 21,
         "Gelo Compactado": 14,
@@ -3179,7 +3179,7 @@
     },
     {
       "category": "Biomas",
-      "prompt": "Você cruzou um portal e chegou ao Nether. Em qual bioma pode ter aparecido?",
+      "prompt": "Você atravessou o portal do Nether. Em qual bioma pode ter saído?",
       "scores": {
         "Descampado do Nether": 4,
         "Vale de areia das almas": 12,
@@ -3190,7 +3190,7 @@
     },
     {
       "category": "Biomas",
-      "prompt": "Você precisa achar uma fortaleza para lutar com blazes. Em qual bioma ela pode gerar?",
+      "prompt": "Você procura blazes numa fortaleza. Em qual bioma a fortaleza pode gerar?",
       "scores": {
         "Descampado do Nether": 4,
         "Vale de areia das almas": 8,
@@ -3201,7 +3201,7 @@
     },
     {
       "category": "Biomas",
-      "prompt": "Você quer resgatar um aldeão no porão de um iglu. Em qual bioma vale procurar um iglu?",
+      "prompt": "Vai procurar o porão de um iglu. Em qual bioma há iglus?",
       "scores": {
         "Taiga nevada": 8,
         "Planície nevada": 4,
@@ -3210,7 +3210,7 @@
     },
     {
       "category": "Biomas",
-      "prompt": "Você está explorando de barco atrás de um naufrágio. Em qual bioma oceânico ele pode gerar?",
+      "prompt": "Você procura um naufrágio de barco. Em qual bioma oceânico ele pode gerar?",
       "scores": {
         "Oceano congelado profundo": 24,
         "Oceano frio profundo": 24,
@@ -3225,7 +3225,7 @@
     },
     {
       "category": "Biomas",
-      "prompt": "Você entrou no portal depois do dragão e saiu nas ilhas externas. Em qual bioma pode gerar uma cidade do End?",
+      "prompt": "Nas ilhas externas do End, em qual bioma pode gerar uma cidade?",
       "scores": {
         "Terras altas do End": 4,
         "Interior do End": 14
@@ -3233,7 +3233,7 @@
     },
     {
       "category": "Biomas",
-      "prompt": "Você quer recolher neve que cai naturalmente. Escolha um bioma frio onde a precipitação é de neve.",
+      "prompt": "Você quer coletar neve. Em qual bioma ela pode cair naturalmente?",
       "scores": {
         "Oceano congelado": 24,
         "Picos congelados": 16,
@@ -3249,7 +3249,7 @@
     },
     {
       "category": "Biomas",
-      "prompt": "Você precisa negociar com aldeões. Escolha um bioma em que uma vila pode gerar naturalmente.",
+      "prompt": "Você quer negociar com aldeões. Em qual bioma pode gerar uma vila?",
       "scores": {
         "Planície": 4,
         "Pradaria": 24,
@@ -3261,7 +3261,7 @@
     },
     {
       "category": "Biomas",
-      "prompt": "Você mergulhou atrás de um guardião. Em qual bioma pode gerar um monumento oceânico?",
+      "prompt": "Mergulhou atrás de guardiões. Em qual bioma pode gerar um monumento oceânico?",
       "scores": {
         "Oceano congelado profundo": 24,
         "Oceano frio profundo": 8,
@@ -3271,7 +3271,7 @@
     },
     {
       "category": "Biomas",
-      "prompt": "Você está procurando uma torre de saqueadores. Qual bioma pode ter um posto avançado?",
+      "prompt": "Você procura uma torre de saqueadores. Qual bioma pode ter um posto avançado?",
       "scores": {
         "Deserto": 8,
         "Planície": 4,
@@ -3289,7 +3289,7 @@
     },
     {
       "category": "Biomas",
-      "prompt": "Você quer escavar cascalho suspeito em uma ruína de trilha. Em qual bioma essa estrutura pode gerar?",
+      "prompt": "Quer escavar cascalho suspeito numa ruína de trilha. Em qual bioma ela pode gerar?",
       "scores": {
         "Taiga": 4,
         "Taiga nevada": 24,
@@ -3301,7 +3301,7 @@
     },
     {
       "category": "Criaturas",
-      "prompt": "A luz do sol chegou depois da primeira noite. Qual criatura pode pegar fogo exposta ao dia?",
+      "prompt": "A primeira noite acabou. Qual criatura pode pegar fogo ao pegar sol?",
       "scores": {
         "Esqueleto": 8,
         "Errante": 24,
@@ -3317,16 +3317,16 @@
     },
     {
       "category": "Criaturas",
-      "prompt": "Você segurou uma sela e encontrou vários animais. Em qual criatura ela pode ser equipada?",
+      "prompt": "Você achou uma sela. Em qual criatura pode colocá-la?",
       "scores": {
         "Cavalo": 4,
         "Cavalo-Esqueleto": 24,
         "Cavalo-Zumbi": 24,
-        "Burro": 12,
-        "Mula": 24,
-        "Porco": 8,
-        "Marchador": 19,
-        "Camelo": 16,
+        "Burro": 8,
+        "Mula": 8,
+        "Porco": 4,
+        "Marchador": 16,
+        "Camelo": 12,
         "Camelo-Cascoso": 24,
         "Náutilo": 24,
         "Náutilo-Zumbi": 24
@@ -3345,7 +3345,7 @@
     },
     {
       "category": "Criaturas",
-      "prompt": "Sua espada tem Julgamento. Contra qual criatura do jogo ela ganha dano extra?",
+      "prompt": "Contra qual criatura sua espada com Julgamento causa dano extra?",
       "scores": {
         "Esqueleto": 8,
         "Errante": 24,
@@ -3368,7 +3368,7 @@
     },
     {
       "category": "Criaturas",
-      "prompt": "Sua espada tem Ruína dos Artrópodes. Qual criatura recebe dano extra com esse encantamento?",
+      "prompt": "Qual criatura recebe dano extra de uma espada com Ruína dos Artrópodes?",
       "scores": {
         "Abelha": 24,
         "Endermite": 24,
@@ -3379,7 +3379,7 @@
     },
     {
       "category": "Criaturas",
-      "prompt": "Você quer pólvora para fazer foguetes. Qual criatura pode deixar cair pólvora se for derrotada?",
+      "prompt": "Precisa de pólvora para foguetes. Qual criatura pode deixá-la cair ao morrer?",
       "scores": {
         "Creeper": 4,
         "Ghast": 14,
@@ -3388,7 +3388,7 @@
     },
     {
       "category": "Criaturas",
-      "prompt": "Você quer linha para fabricar uma vara de pescar. Qual criatura pode deixar cair linha ao morrer?",
+      "prompt": "Precisa de linha para pescar. Qual criatura pode deixá-la cair ao morrer?",
       "scores": {
         "Gato": 24,
         "Aranha-das-Cavernas": 8,
@@ -3398,7 +3398,7 @@
     },
     {
       "category": "Criaturas",
-      "prompt": "Seu tridente tem Empalamento. Qual criatura recebe o dano extra no Minecraft Java?",
+      "prompt": "No Java, qual criatura recebe dano extra de um tridente com Empalamento?",
       "scores": {
         "Tartaruga": 24,
         "Axolote": 24,
@@ -3418,7 +3418,7 @@
     },
     {
       "category": "Criaturas",
-      "prompt": "Você entrou numa área de neve fofa. Qual criatura é imune ao dano de congelamento?",
+      "prompt": "Você atravessou neve fofa. Qual criatura é imune ao congelamento?",
       "scores": {
         "Errante": 8,
         "Urso-Polar": 4,
@@ -3428,7 +3428,7 @@
     },
     {
       "category": "Encantamentos",
-      "prompt": "Você achou um livro encantado e tem um arco. Qual encantamento dá para aplicar ao arco na bigorna?",
+      "prompt": "Você levou um arco à bigorna. Qual encantamento dá para aplicar?",
       "scores": {
         "Chama": 12,
         "Infinidade": 8,
@@ -3441,7 +3441,7 @@
     },
     {
       "category": "Encantamentos",
-      "prompt": "Um saqueador deixou uma besta. Qual encantamento a bigorna permite aplicar a essa arma?",
+      "prompt": "Um saqueador deixou uma besta. Qual encantamento ela aceita na bigorna?",
       "scores": {
         "Remendo": 16,
         "Multidisparo": 8,
@@ -3453,7 +3453,7 @@
     },
     {
       "category": "Encantamentos",
-      "prompt": "Um afogado deixou um tridente. Qual encantamento a bigorna aceita nesse tridente?",
+      "prompt": "Um afogado deixou um tridente. Qual encantamento ele aceita na bigorna?",
       "scores": {
         "Condutividade": 12,
         "Empalamento": 16,
@@ -3466,7 +3466,7 @@
     },
     {
       "category": "Encantamentos",
-      "prompt": "Você montou equipamento para explorar uma montanha. Qual encantamento pode colocar nas botas na bigorna?",
+      "prompt": "Vai explorar uma montanha. Qual encantamento pode aplicar às botas na bigorna?",
       "scores": {
         "Maldição do Ligamento": 24,
         "Proteção contra Explosões": 24,
@@ -3485,7 +3485,7 @@
     },
     {
       "category": "Encantamentos",
-      "prompt": "Antes de mergulhar nas ruínas, qual encantamento a bigorna aceita no seu capacete?",
+      "prompt": "Antes de mergulhar, qual encantamento você pode aplicar ao capacete na bigorna?",
       "scores": {
         "Afinidade Aquática": 8,
         "Maldição do Ligamento": 24,
@@ -3502,7 +3502,7 @@
     },
     {
       "category": "Encantamentos",
-      "prompt": "Fez uma picareta de diamante nova. Qual livro encantado pode combinar com ela na bigorna?",
+      "prompt": "Sua picareta de diamante é nova. Qual encantamento ela aceita na bigorna?",
       "scores": {
         "Eficiência": 12,
         "Fortuna": 4,
@@ -3514,7 +3514,7 @@
     },
     {
       "category": "Encantamentos",
-      "prompt": "Vai pescar antes do anoitecer. Qual encantamento você consegue aplicar à vara na bigorna?",
+      "prompt": "Vai pescar antes do anoitecer. Qual encantamento a vara aceita na bigorna?",
       "scores": {
         "Sorte do Mar": 4,
         "Isca": 8,
@@ -3525,7 +3525,7 @@
     },
     {
       "category": "Encantamentos",
-      "prompt": "Você forjou uma espada de diamante. Qual encantamento a bigorna aceita nessa espada?",
+      "prompt": "Qual encantamento a bigorna aceita na sua espada de diamante?",
       "scores": {
         "Ruína dos Artrópodes": 24,
         "Aspecto Flamejante": 12,

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#151814">
-  <meta name="description" content="Um duelo de trivia e escavação para dois jogadores.">
+  <meta name="description" content="Uma corrida de escavação com perguntas sobre Minecraft. Jogue sozinho ou com um amigo.">
   <title>Filão — Duelo de escavação</title>
   <link rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAABlSURBVDhPYzCyU/lPTcyALkAppo+B177mEIXR9WE1EF0TIYyuH8VAdMXE4mFq4MTVvjjxqIEIDj5D0Q3BZhhWA3EZim4QNsNwGojNUGIMw2sguqHEGEbQQGRDiTGMKANJxYPfQAATWVseWbtGAwAAAABJRU5ErkJggg==">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -29,20 +29,24 @@
     </header>
 
     <div class="game-grid">
-      <section class="mine" aria-label="Escavação dos jogadores">
+      <section class="mine" aria-label="Escavação">
         <div class="mine-top">
           <h2>Mapa da mina</h2>
           <span class="layer" id="layer">Superfície</span>
         </div>
-        <canvas id="shaft" width="360" height="368" aria-hidden="true"></canvas>
+        <div class="mine-viewport">
+          <canvas id="shaft" width="420" height="475" aria-hidden="true"></canvas>
+          <div id="round-hud" class="round-hud" hidden></div>
+          <div id="round-reward" class="round-reward" hidden></div>
+        </div>
         <div class="miners">
           <div class="miner-card p1">
             <div class="miner-name"><i aria-hidden="true"></i><span id="name-0">Jogador 1</span></div>
-            <div class="depth"><strong id="depth-0">0</strong> <span>blocos</span></div>
+            <div class="depth"><strong id="depth-0">0</strong> <span>blocos</span><span class="altitude" id="altitude-0">Y 64</span></div>
           </div>
           <div class="miner-card p2">
             <div class="miner-name"><i aria-hidden="true"></i><span id="name-1">Jogador 2</span></div>
-            <div class="depth"><strong id="depth-1">0</strong> <span>blocos</span></div>
+            <div class="depth"><strong id="depth-1">0</strong> <span>blocos</span><span class="altitude" id="altitude-1">Y 64</span></div>
           </div>
         </div>
       </section>
@@ -50,24 +54,31 @@
       <section class="panel" aria-label="Partida">
         <div id="connection" class="connection" role="status" hidden>Reconectando com a sala…</div>
         <div id="panel-body" class="panel-body">
-          <h1 class="title">Quem chega<br> mais fundo?</h1>
-          <p>Traga um amigo para um duelo de perguntas sobre Minecraft. Quanto menos óbvia a resposta, mais blocos você cava.</p>
+          <nav class="mode-switch" aria-label="Modo de jogo">
+            <button type="button" data-mode="daily" aria-pressed="true">Do dia</button>
+            <button type="button" data-mode="random" aria-pressed="false">Livre</button>
+            <button type="button" data-mode="duel" aria-pressed="false">Duelo</button>
+          </nav>
+          <h1 class="title compact" id="mode-heading">Escavação do dia</h1>
+          <p id="mode-description">Sete perguntas de Minecraft. Quanto menos óbvia a resposta, mais blocos você cava.</p>
           <form id="entrance" class="entrance">
-            <label for="nickname">Seu apelido</label>
-            <input id="nickname" name="nickname" maxlength="20" required placeholder="Como você quer aparecer?">
+            <div id="name-input" hidden>
+              <label for="nickname">Seu apelido</label>
+              <input id="nickname" name="nickname" maxlength="20" required placeholder="Como você quer aparecer?" disabled>
+            </div>
             <div id="room-input" hidden>
               <label for="room-code">Código da sala</label>
               <input id="room-code" name="room-code" minlength="8" maxlength="8" spellcheck="false" autocapitalize="characters" placeholder="Digite o código do convite" disabled>
             </div>
-            <button id="enter" class="primary-button" type="submit">Criar sala</button>
+            <button id="enter" class="primary-button" type="submit">Iniciar escavação</button>
           </form>
-          <button id="toggle-join" class="text-button centered" type="button">Tenho um código de convite</button>
+          <button id="toggle-join" class="text-button centered" type="button" hidden>Tenho um código de convite</button>
         </div>
         <p id="error" class="error" role="alert" hidden></p>
       </section>
     </div>
 
-    <footer class="footer"><span>Duelo de escavação</span><span>2 jogadores <b>·</b> 7 rodadas <b>·</b> 15 s por resposta</span></footer>
+    <footer class="footer"><span>7 rodadas <b>·</b> 15 s por resposta</span></footer>
   </main>
 
   <dialog id="instructions" aria-labelledby="instructions-title">
@@ -76,8 +87,9 @@
       <form method="dialog"><button class="outline-button" aria-label="Fechar ajuda">Fechar</button></form>
     </div>
     <ol class="rules">
-      <li>Crie uma sala e envie o link ao seu amigo. Vocês respondem à mesma pergunta ao mesmo tempo.</li>
-      <li>Você tem 15 segundos para digitar e escolher uma opção filtrada. Uma resposta certa vale de 4 a 24 blocos conforme a raridade estimada.</li>
+      <li>Jogue o desafio do dia, sorteie uma partida livre ou crie uma sala para duelar ao vivo.</li>
+      <li>Você tem 15 segundos para digitar e escolher uma opção. Respostas válidas rendem até 25 blocos. O jogo estima a raridade enquanto há poucas respostas do dia.</li>
+      <li>A raridade vale para a pergunta da rodada. Respostas mais lembradas rendem poucos blocos.</li>
       <li>Se os dois acertarem com a mesma resposta, ela vale metade. Erro ou tempo esgotado vale zero.</li>
       <li>Depois de sete rodadas, vence quem tiver cavado mais blocos.</li>
     </ol>
@@ -99,30 +111,37 @@
     <button type="button" class="primary-button" id="start">Começar duelo</button>
   </template>
 
-  <template id="round-template">
+  <template id="hud-template">
     <div class="round-head">
-      <div>
-        <span class="round-count" data-round></span>
-        <div class="segments" aria-hidden="true"></div>
-      </div>
-      <div class="timer" aria-label="Tempo restante"><span id="seconds">15</span><small>s</small></div>
-    </div>
-    <div class="round-body">
+      <span class="round-count" data-round></span>
       <span class="category" data-category></span>
-      <h1 class="question" data-heading tabindex="-1"></h1>
-      <form id="answer-form" class="answer-form">
-        <label for="search">Sua resposta</label>
-        <input id="search" type="search" autocomplete="off" spellcheck="false" placeholder="Digite para buscar…" role="combobox" aria-autocomplete="list" aria-controls="suggestions" aria-describedby="search-status" aria-expanded="false">
+    </div>
+    <h1 class="question" data-heading tabindex="-1"></h1>
+    <div class="timer-line">
+      <progress id="time-bar" max="15" value="15" aria-label="Tempo restante"></progress>
+      <div class="timer" aria-hidden="true"><span id="seconds">15</span><small>s</small></div>
+    </div>
+  </template>
+
+  <template id="round-template">
+    <form id="answer-form" class="answer-form">
+      <label class="sr-only" for="search">Sua resposta</label>
+      <div class="search-row">
         <div id="suggestions" class="suggestions" role="listbox" aria-label="Opções correspondentes" hidden></div>
         <p id="search-status" class="search-status" role="status" hidden></p>
+        <input id="search" type="search" autocomplete="off" spellcheck="false" placeholder="Digite para buscar…" role="combobox" aria-autocomplete="list" aria-controls="suggestions" aria-describedby="search-status" aria-expanded="false">
         <button id="dig" type="submit" class="primary-button" disabled>Cavar</button>
-      </form>
-      <p id="answer-status" class="answer-status" role="status" hidden></p>
-      <div id="reveal" hidden>
-        <div class="outcomes" id="outcomes"></div>
-        <p class="examples" id="examples"></p>
-        <button type="button" class="primary-button" id="continue">Próxima rodada</button>
       </div>
+    </form>
+    <p id="answer-status" class="answer-status" role="status" hidden></p>
+    <div id="reveal" hidden>
+      <div class="outcomes" id="outcomes"></div>
+      <div class="answer-insights" id="insights">
+        <div><h2 id="common-heading">Mais escolhidas</h2><ul id="common-answers"></ul></div>
+        <div><h2 id="rare-heading">Pouco lembradas</h2><ul id="rare-answers"></ul></div>
+      </div>
+      <p class="examples" id="examples"></p>
+      <button type="button" class="primary-button" id="continue">Próxima rodada</button>
     </div>
   </template>
 
@@ -131,7 +150,10 @@
     <h1 class="title compact" data-heading tabindex="-1"></h1>
     <p data-description></p>
     <div class="outcomes" id="final-depths"></div>
+    <div class="round-summary" id="round-summary" aria-label="Blocos por rodada" hidden></div>
     <button type="button" class="primary-button" id="rematch">Jogar de novo</button>
+    <button type="button" class="outline-button share-challenge" id="share-challenge" hidden>Compartilhar desafio</button>
+    <p id="share-status" class="examples" role="status" hidden></p>
   </template>
 </body>
 </html>
