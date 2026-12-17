@@ -9,7 +9,7 @@ No ar em https://filao-duelo.prime-busine-6023.chatgpt.site
 Precisa do Node 22.13 ou mais novo (testado no 25). Não há dependências para instalar.
 
 ```sh
-npm test        # testes das regras das salas
+npm test        # testes das salas, do áudio e das estatísticas
 npm run build   # gera dist/ com o servidor, as páginas e o catálogo
 npm start       # http://127.0.0.1:4173, com banco SQLite em memória
 ```
@@ -20,14 +20,20 @@ Depois de mudar `public/`, `rooms.js` ou `catalog/catalog.json`, rode `npm run b
 
 | Caminho | O que tem |
 |---|---|
-| `public/` | Interface: `index.html`, `style.css`, `game.js` (telas e fluxo) e `mine.js` (mina desenhada em canvas) |
+| `public/` | Interface: `index.html`, `style.css`, `game.js` (telas e fluxo), `mine.js` (mina em canvas, partículas, tremor e confete), `audio.js` + `audio.css` (trilha e efeitos sintetizados com Web Audio, botão Som) e `stats.js` (sequência diária, recordes e texto de compartilhamento) |
 | `rooms.js` | Regras e API das salas (`POST /api/salas`): configurações, sorteio das perguntas, pontuação e raridade |
-| `rooms.test.js` | Testes, com `node --test` |
-| `build.mjs` | Junta páginas, catálogo e API em `dist/server/index.js` e copia as migrações |
+| `*.test.js` | Testes, com `node --test` |
+| `build.mjs` | Junta páginas, catálogo e API em `dist/server/index.js` e copia as migrações. Arquivo novo em `public/` precisa entrar no mapa `files` |
 | `local.mjs` | Roda o servidor gerado com SQLite em memória |
 | `drizzle/` | Migrações do banco: salas e frequência das respostas |
 | `catalog/` | Banco de perguntas: `generate.mjs` gera `catalog.json`, e `revisao.md` mostra cada pergunta com as respostas por nível |
 | `.openai/hosting.json` | Projeto de hospedagem no ChatGPT Sites |
+
+## Som e efeitos
+
+`game.js` avisa o resto da página por eventos em `document`: `filao:screen` (troca de tela), `filao:answer`, `filao:result` (resultado da rodada, com raridade), `filao:tick` (cada segundo da pergunta), `filao:finish`, `filao:record` (recorde pessoal) e `filao:join` (alguém entrou na sala). `audio.js` e `mine.js` só escutam esses eventos, então dá para mexer no som ou nos efeitos sem tocar na lógica do jogo.
+
+A trilha é original e gerada na hora (ré dórico, sem arquivos de áudio). O som só começa depois do primeiro toque na página, como os navegadores exigem; a tecla M liga e desliga tudo. Animações respeitam o "reduzir movimento" do sistema.
 
 ## Perguntas e raridade
 
