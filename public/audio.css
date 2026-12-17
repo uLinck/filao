@@ -1,1 +1,32 @@
 /* Controles de som do Filão. */
+.sound-control { display: contents; }
+.sound-button { padding-inline: 11px; }
+.sound-icon { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.sound-icon .speaker { fill: currentColor; stroke: none; }
+.sound-icon .cross, .sound-button[data-muted] .waves { display: none; }
+.sound-button[data-muted] .cross { display: inline; }
+.sound-button[data-muted] { color: var(--muted); }
+
+.sound-panel {
+  position: absolute;
+  inset: auto;
+  margin: 0;
+  width: min(290px, calc(100vw - 16px));
+  padding: 15px 16px 14px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid #59644e;
+  border-radius: 4px;
+  box-shadow: 0 16px 36px #0009;
+}
+.sound-panel h2 { margin-bottom: 8px; font: 700 1.7rem/1 var(--display); }
+.sound-row { padding: 2px 0 10px; border-top: 1px solid var(--line-soft); }
+.sound-row input[type="range"] { display: block; width: 100%; margin: 0; }
+.sound-row:has(input[type="checkbox"]:not(:checked)) input[type="range"] { opacity: .45; }
+.sound-hint { padding-top: 10px; border-top: 1px solid var(--line-soft); color: var(--muted); font-size: .8125rem; line-height: 1.4; }
+.sound-hint kbd { padding: 1px 6px; border: 1px solid var(--line); border-radius: 3px; background: var(--surface); color: var(--text); font: 700 .75rem/1.4 inherit; }
+
+@media (max-width: 520px) {
+  .sound-button { padding-inline: 10px; }
+  .sound-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
