@@ -75,6 +75,39 @@ let challengeGoal = null;
 let homeState = null;
 let queuedRules = null;
 let sentAnswer = null;
+let lastTick = "";
+let lobbySeats = 0;
+
+// Eventos para áudio e efeitos (audio.js): document.addEventListener("filao:result", ...).
+function emit(name, detail = {}) {
+  document.dispatchEvent(new CustomEvent(`filao:${name}`, { detail }));
+}
+
+function outcomeDetail() {
+  const own = view.results[view.you] ?? view.results[0];
+  return {
+    mode: view.mode,
+    kind: own.kind,
+    blocks: own.blocks,
+    rarity: own.blocks ? normalized(rarityName(own.blocks)) : "nenhuma",
+    results: view.results.map(({ kind, blocks }) => ({ kind, blocks })),
+    you: view.you
+  };
+}
+
+function finishDetail() {
+  const depths = view.players.map(player => player.depth);
+  const depth = depths[view.you] ?? depths[0];
+  const best = Math.max(...depths);
+  return {
+    mode: view.mode,
+    depth,
+    won: depth === best,
+    tie: depths.filter(value => value === best).length > 1,
+    players: depths.length,
+    goal: challengeGoal
+  };
+}
 
 function validGoal(value) {
   if (!/^\d{1,3}$/.test(value ?? "")) return null;
@@ -399,6 +432,7 @@ function showHome({ code = "", nickname = "", challenge = "", goal = null, rules
     describeHome();
     renderDepths();
   }
+  emit("screen", { phase: "home" });
 
   for (const button of modes) button.addEventListener("click", () => {
     if (pending) return;
@@ -586,7 +620,13 @@ function render() {
       ? matchMedia("(pointer: fine)").matches ? inPanel("#search") : inHud("[data-heading]")
       : view.phase === "reveal" ? inPanel("#continue") : inPanel("[data-heading]");
     target?.focus({ preventScroll: true });
+    emit("screen", { phase: view.phase, round: view.round, rounds: view.rounds, mode: view.mode });
+    if (view.phase === "reveal") emit("result", outcomeDetail());
+    if (view.phase === "finished") emit("finish", finishDetail());
   }
+  const seated = view.players.filter(Boolean).length;
+  if (view.phase === "lobby" && lobbySeats && seated > lobbySeats) emit("join", { count: seated });
+  lobbySeats = view.phase === "lobby" ? seated : 0;
   setFooter(rulesOf(view), view.rounds);
   renderDepths();
   syncControls();
@@ -747,6 +787,7 @@ function setupAnswer(hints) {
     const name = answerChoice();
     if (name) {
       sentAnswer = { room, round: view.round, name };
+      emit("answer", { name });
       act("answer", { answer: name });
     } else if (!hints && normalized(input.value)) {
       searchStatus("Esse nome não está no jogo. Confira a grafia.", true);
@@ -1103,6 +1144,11 @@ function updateTimer() {
       ? Math.min(total, Math.max(0, view.deadline + clockOffset - Date.now()) / 1_000)
       : 0;
     const seconds = Math.ceil(remaining);
+    const tick = `${room}/${view.round}/${seconds}`;
+    if (view.phase === "question" && tick !== lastTick) {
+      lastTick = tick;
+      emit("tick", { seconds, total });
+    }
     setText(timer, String(seconds));
     timer.parentElement.classList.toggle("urgent", seconds <= 5);
     const bar = inHud("#time-bar");

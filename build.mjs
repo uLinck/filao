@@ -21,7 +21,9 @@ const files = {
   "/": ["public/index.html", "text/html"],
   "/style.css": ["public/style.css", "text/css"],
   "/game.js": ["public/game.js", "text/javascript"],
-  "/mine.js": ["public/mine.js", "text/javascript"]
+  "/mine.js": ["public/mine.js", "text/javascript"],
+  "/audio.js": ["public/audio.js", "text/javascript"],
+  "/audio.css": ["public/audio.css", "text/css"]
 };
 
 const assets = {};
