@@ -22,6 +22,7 @@ const files = {
   "/style.css": ["public/style.css", "text/css"],
   "/game.js": ["public/game.js", "text/javascript"],
   "/mine.js": ["public/mine.js", "text/javascript"],
+  "/stats.js": ["public/stats.js", "text/javascript"],
   "/audio.js": ["public/audio.js", "text/javascript"],
   "/audio.css": ["public/audio.css", "text/css"]
 };
@@ -38,7 +39,7 @@ export const pool = ${JSON.stringify(pool)};`,
   "text/javascript; charset=utf-8"
 ];
 
-const rooms = (await readFile("rooms.js", "utf8")).replace(/^import .*\n/gm, "");
+const rooms = (await readFile("rooms.js", "utf8")).replace(/^import .*\r?\n/gm, "");
 const manifest = JSON.parse(await readFile(".openai/hosting.json", "utf8"));
 if (!manifest.project_id || manifest.d1 !== "DB") throw new Error("Hosting manifest is incomplete.");
 

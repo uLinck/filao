@@ -5,6 +5,9 @@ const reward = document.querySelector("#round-reward");
 const ctx = canvas.getContext("2d");
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
 const colors = ["#b9ed79", "#8ee8ef", "#ffca8a", "#dbb7ff"];
+const confettiColors = [...colors, "#ffb184", "#f1ce80", "#fff5de"];
+// Trauma do tremor por raridade: o deslocamento usa trauma², então o comum treme pouco e o lendário forte.
+const rattle = { comum: .35, incomum: .45, rara: .6, epica: .8, lendaria: 1 };
 const terrain = [
   { from: 0, name: "Superfície", rock: ["#684837", "#75513d", "#80573e", "#5a3a30"], ore: "#dfad78" },
   { from: 6, name: "Cascalho", rock: ["#635448", "#6b5d4d", "#756555", "#51443e"], ore: "#e1bb75" },
@@ -28,6 +31,12 @@ let tags = false;
 let player = 0;
 let frame = 0;
 let previousTime = 0;
+let particles = [];
+let debris = [];
+let trauma = 0;
+let swingAt = -Infinity;
+let swingHit = true;
+let confettiLayer = null;
 
 function rect(x, y, w, h, color) {
   if (w <= 0 || h <= 0) return;
@@ -211,7 +220,7 @@ function drawLane(x, depth, surface, scale, index, spacing) {
   }
 }
 
-function drawMiner(x, foot, index) {
+function drawMiner(x, foot, index, pose) {
   const tint = colors[index];
   const top = foot - 35;
   const lit = solo || index === player;
@@ -231,10 +240,67 @@ function drawMiner(x, foot, index) {
   rect(x - 8, top + 29, 16, 5, "#3f5144");
   rect(x - 9, foot - 3, 8, 4, "#292e29");
   rect(x + 2, foot - 3, 8, 4, "#292e29");
-  rect(x + 11, top + 23, 5, 5, "#c18a65");
-  rect(x + 15, top + 16, 3, 14, "#8b694d");
-  rect(x + 12, top + 16, 12, 3, "#d7dcd1");
-  rect(x + 22, top + 18, 3, 4, "#a0aea5");
+  if (pose === 1) { // picareta erguida
+    rect(x + 9, top + 11, 5, 5, "#c18a65");
+    rect(x + 12, top - 5, 3, 17, "#8b694d");
+    rect(x + 6, top - 7, 13, 3, "#d7dcd1");
+    rect(x + 17, top - 5, 3, 4, "#a0aea5");
+  } else if (pose === 2) { // golpe no chão
+    rect(x + 11, top + 22, 5, 5, "#c18a65");
+    rect(x + 15, top + 23, 8, 3, "#8b694d");
+    rect(x + 21, top + 20, 3, 12, "#d7dcd1");
+    rect(x + 23, top + 30, 3, 4, "#a0aea5");
+  } else {
+    rect(x + 11, top + 23, 5, 5, "#c18a65");
+    rect(x + 15, top + 16, 3, 14, "#8b694d");
+    rect(x + 12, top + 16, 12, 3, "#d7dcd1");
+    rect(x + 22, top + 18, 3, 4, "#a0aea5");
+  }
+}
+
+function spawnDebris(x, foot, from, gain, count) {
+  for (let piece = 0; piece < count; piece++) {
+    const { rock, ore } = stratum(from + Math.random() * gain);
+    particles.push({
+      x: x + (Math.random() - .5) * 26,
+      y: foot - Math.random() * 8,
+      vx: (Math.random() - .5) * 230,
+      vy: -60 - Math.random() * 200,
+      size: 3 + Math.floor(Math.random() * 3),
+      color: Math.random() < .18 ? ore : rock[Math.floor(Math.random() * 3)],
+      life: .55 + Math.random() * .6
+    });
+  }
+}
+
+function drawDebris(step) {
+  particles = particles.filter(piece => (piece.life -= step) > 0 && piece.y < height + 10);
+  for (const piece of particles) {
+    piece.vy += 900 * step;
+    piece.x += piece.vx * step;
+    piece.y += piece.vy * step;
+    ctx.globalAlpha = Math.min(1, piece.life * 4);
+    // Sombra e brilho de 1 px destacam o pedaço sobre a rocha da mesma cor.
+    rect(piece.x + 1, piece.y + 1, piece.size, piece.size, "#0000008c");
+    rect(piece.x, piece.y, piece.size, piece.size, piece.color);
+    rect(piece.x, piece.y, piece.size, 1, "#ffffff59");
+  }
+  ctx.globalAlpha = 1;
+}
+
+// Tremor por trauma decrescente; soma de senos (suave e contínua), nunca ruído novo a cada quadro.
+function applyShake(time, step) {
+  trauma = Math.max(0, trauma - step * 1.3);
+  const power = trauma * trauma;
+  if (!power) {
+    if (canvas.style.transform) canvas.style.transform = "";
+    return;
+  }
+  const t = time / 1000;
+  const x = 9 * power * (Math.sin(t * 43) * .6 + Math.sin(t * 71 + 1.7) * .4);
+  const y = 7 * power * (Math.sin(t * 53 + .9) * .6 + Math.sin(t * 83 + 2.3) * .4);
+  const turn = .7 * power * Math.sin(t * 37 + .4);
+  canvas.style.transform = `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px) rotate(${turn.toFixed(2)}deg) scale(${(1 + .07 * power).toFixed(3)})`;
 }
 
 function drawSparks(x, foot, index) {
@@ -287,7 +353,9 @@ function drawRarityBands(surface, scale, origin) {
 
 function render(time) {
   frame = 0;
-  const pace = 1 - Math.exp(-Math.max(0, Math.min(time - previousTime, 40)) / 125);
+  const elapsed = Math.max(0, Math.min(time - previousTime, 40));
+  const pace = 1 - Math.exp(-elapsed / 125);
+  const step = elapsed / 1000;
   previousTime = time;
   drawn = drawn.map((value, index) => motion.matches || Math.abs(value - targets[index]) < .04
     ? targets[index] : value + (targets[index] - value) * pace);
@@ -303,6 +371,8 @@ function render(time) {
   const surface = Math.min(bottom - far * scale, Math.max(top - near * scale, anchor - drawn[cameraPlayer] * scale));
   const spacing = width / (drawn.length + 1);
   const lanes = drawn.map((_, index) => spacing * (index + 1));
+  const own = solo ? 0 : player;
+  const swing = motion.matches ? Infinity : time - swingAt;
 
   drawSky(surface);
   drawEarth(surface, scale);
@@ -310,13 +380,29 @@ function render(time) {
   lanes.forEach((x, index) => drawLane(x, drawn[index], surface, scale, index, spacing));
   lanes.forEach((x, index) => {
     const foot = surface + drawn[index] * scale;
-    drawMiner(x, foot, index);
+    const digging = !motion.matches && targets[index] - drawn[index] > .1;
+    const pose = index === own && swing < 380 ? (swing < 140 ? 1 : 2) : digging ? 1 + Math.floor(time / 110) % 2 : 0;
+    drawMiner(x, foot, index, pose);
     drawSparks(x, foot, index);
+    // Os detritos saem dos pés do minerador aos poucos enquanto ele desce.
+    const burst = debris[index];
+    if (burst?.left > 0) {
+      const count = Math.ceil(burst.left / 4);
+      burst.left -= count;
+      spawnDebris(x, foot, burst.from, burst.gain, count);
+    }
     viewport.style.setProperty(`--miner-${index}-x`, `${(x * 100 / width).toFixed(2)}%`);
     viewport.style.setProperty(`--miner-${index}-y`, `${((foot - 36) * 100 / height).toFixed(2)}%`);
   });
+  if (!swingHit && swing >= 140) {
+    swingHit = true;
+    spawnDebris(lanes[own] + 22, surface + drawn[own] * scale, targets[own], 1, 5);
+  }
+  drawDebris(step);
   if (guides) drawRuler(surface, scale);
-  if (lanes.some((_, index) => drawn[index] !== targets[index])) {
+  applyShake(time, step);
+  if (lanes.some((_, index) => drawn[index] !== targets[index] || debris[index]?.left > 0)
+      || particles.length || trauma > 0 || swing < 380) {
     frame = requestAnimationFrame(render);
   }
 }
@@ -338,6 +424,13 @@ export function setMineDepths(depths, options = {}) {
 
   if (nextSolo !== solo || changedSeats || depths.some((depth, index) => depth < targets[index])) {
     drawn = [...depths];
+    debris = [];
+    particles = [];
+  } else if (!motion.matches) {
+    depths.forEach((depth, index) => {
+      const gain = depth - targets[index];
+      if (gain > 0) debris[index] = { from: targets[index], gain, left: Math.min(36, 6 + Math.round(gain * 1.2)) };
+    });
   }
   targets = [...depths];
   solo = nextSolo;
@@ -369,3 +462,71 @@ observer.observe(hud);
 observer.observe(reward);
 motion.addEventListener("change", refresh);
 refresh();
+
+// Confete pixelado numa camada temporária sobre a página; ela some quando o último pedaço cai.
+export function confetti(box) {
+  if (motion.matches || confettiLayer) return;
+  const unit = 3;
+  const layer = confettiLayer = document.createElement("canvas");
+  layer.className = "confetti";
+  layer.setAttribute("aria-hidden", "true");
+  layer.width = Math.ceil(innerWidth / unit);
+  layer.height = Math.ceil(innerHeight / unit);
+  document.body.append(layer);
+  const paint = layer.getContext("2d");
+  const originX = (box ? box.left + box.width / 2 : innerWidth / 2) / unit;
+  const originY = (box ? box.top + box.height / 2 : innerHeight / 3) / unit;
+  const bits = Array.from({ length: 110 }, (_, index) => {
+    const angle = -Math.PI / 2 + (Math.random() - .5) * 2.4;
+    const speed = 80 + Math.random() * 190;
+    return {
+      x: originX, y: originY, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
+      spin: 4 + Math.random() * 8, size: 1 + index % 2, color: confettiColors[index % confettiColors.length]
+    };
+  });
+  const start = performance.now();
+  let last = start;
+  const step = now => {
+    const dt = Math.max(0, Math.min(now - last, 40)) / 1000;
+    const age = now - start;
+    last = now;
+    paint.clearRect(0, 0, layer.width, layer.height);
+    paint.globalAlpha = Math.max(0, Math.min(1, (3200 - age) / 700));
+    let visible = false;
+    for (const bit of bits) {
+      bit.vx *= 1 - 1.6 * dt;
+      bit.vy = Math.min(bit.vy + 300 * dt, 70);
+      bit.x += bit.vx * dt;
+      bit.y += bit.vy * dt;
+      if (bit.y > layer.height) continue;
+      visible = true;
+      paint.fillStyle = bit.color;
+      const tall = Math.round((bit.size + 1) * Math.abs(Math.cos(age / 1000 * bit.spin)));
+      paint.fillRect(Math.round(bit.x), Math.round(bit.y), bit.size + 1, Math.max(1, tall));
+    }
+    if (visible && age < 3200) requestAnimationFrame(step);
+    else {
+      layer.remove();
+      confettiLayer = null;
+    }
+  };
+  requestAnimationFrame(step);
+}
+
+// Efeitos de jogo a partir dos eventos de game.js.
+document.addEventListener("filao:answer", () => {
+  if (motion.matches) return;
+  swingAt = performance.now();
+  swingHit = false;
+  refresh();
+});
+document.addEventListener("filao:result", ({ detail }) => {
+  if (motion.matches || !detail.blocks) return;
+  trauma = Math.min(1, trauma + (rattle[detail.rarity] ?? rattle.comum));
+  refresh();
+  if (detail.rarity === "lendaria") confetti((reward.hidden ? canvas : reward).getBoundingClientRect());
+});
+document.addEventListener("filao:finish", ({ detail }) => {
+  if (detail.mode === "duel" ? detail.won && !detail.tie : detail.goal != null && detail.depth > detail.goal) confetti();
+});
+document.addEventListener("filao:record", () => confetti());

@@ -1,4 +1,5 @@
 import { layerName, setMineDepths } from "./mine.js";
+import { dayKey, rarityName, recordGame, shareText, streakOn } from "./stats.js";
 import * as catalog from "./catalog.js";
 
 const { categories, version } = catalog;
@@ -15,6 +16,7 @@ const inHud = selector => hud.querySelector(selector);
 const home = panel.innerHTML;
 const storagePrefix = "filao.room.";
 const settingsKey = "filao.settings";
+const statsKey = "filao.stats";
 const validCode = /^[A-Z2-9]{8}$/;
 const storage = {
   get(key) {
@@ -24,12 +26,12 @@ const storage = {
     try { sessionStorage.setItem(key, value); } catch { /* The match can still run in this tab. */ }
   }
 };
-const preferences = {
-  get() {
-    try { return JSON.parse(localStorage.getItem(settingsKey)); } catch { return null; }
+const local = {
+  get(key) {
+    try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
   },
-  set(rules) {
-    try { localStorage.setItem(settingsKey, JSON.stringify(rules)); } catch { /* The rules still apply to this match. */ }
+  set(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* Still applies to this tab. */ }
   }
 };
 const themeOrder = ["Criaturas", "Comidas", "Blocos", "Itens", "Biomas", "Encantamentos"];
@@ -57,6 +59,7 @@ const initialChallenge = /^(?:dia-\d{8}|livre-[A-Z2-9]{8})$/.test(sharedSeed) ? 
 const dayDisplay = new Intl.DateTimeFormat("pt-BR", {
   timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit"
 });
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
 let view = null;
 let room = "";
 let key = null;
@@ -122,6 +125,32 @@ function playerKey() {
 
 function setText(element, text) {
   if (element.textContent !== text) element.textContent = text;
+}
+
+function loadStats() {
+  const stats = local.get(statsKey);
+  return stats && typeof stats === "object" ? stats : {};
+}
+
+function statsItems(mode) {
+  const stats = loadStats();
+  const best = stats.best?.[mode];
+  const items = best == null ? [] : [`Recorde: ${best} ${best === 1 ? "bloco" : "blocos"}`];
+  const today = dayKey();
+  const streak = mode === "daily" ? streakOn(stats, today) : 0;
+  if (!streak) return items;
+  return [`Sequência: ${streak} ${streak === 1 ? "dia" : "dias"}`, ...items, ...stats.day === today ? [] : ["Jogue hoje para manter"]];
+}
+
+function countUp(element, total, format) {
+  const start = performance.now() + 120;
+  const frame = now => {
+    if (!element.isConnected) return;
+    const progress = calm.matches ? 1 : Math.min(1, Math.max(0, (now - start) / 750));
+    setText(element, format(Math.round(total * (1 - (1 - progress) ** 3))));
+    if (progress < 1) requestAnimationFrame(frame);
+  };
+  frame(performance.now());
 }
 
 function error(message = "") {
@@ -259,7 +288,7 @@ function rulesEditor(initial, { duel = false, onChange } = {}) {
       note = "Deixe pelo menos um tema marcado.";
     }
     const rules = readRules(editor);
-    preferences.set(rules);
+    local.set(settingsKey, rules);
     delete editor.dataset.rounds;
     describeRules(editor, rules, note);
     if (!note) onChange?.(rules);
@@ -380,7 +409,7 @@ function showHome({ code = "", nickname = "", challenge = "", goal = null, rules
   const submit = inPanel("#enter");
   const nameField = inPanel("#nickname");
   const modes = Array.from(panel.querySelectorAll("[data-mode]"));
-  const editor = rulesEditor(cleanRules(preferences.get()), { onChange: describeHome });
+  const editor = rulesEditor(cleanRules(local.get(settingsKey)), { onChange: describeHome });
   const fixed = fixedRules();
   inPanel("#rules-slot").append(editor, fixed);
   editor.querySelector("details").open = open;
@@ -389,6 +418,14 @@ function showHome({ code = "", nickname = "", challenge = "", goal = null, rules
   let mode = joining ? "duel" : challenge ? "challenge" : preferred;
   field.value = validCode.test(code) ? code : "";
 
+  const intro = inPanel("#intro");
+  const known = loadStats();
+  intro.hidden = Boolean(known.played || known.introClosed);
+  inPanel("#intro-close").addEventListener("click", () => {
+    local.set(statsKey, { ...loadStats(), introClosed: true });
+    intro.hidden = true;
+    submit.focus();
+  });
   const editable = () => mode === "random" || (mode === "duel" && !joining);
   const currentRules = () => editable() ? readRules(editor) : mode === "challenge" ? challengeRules : defaults;
 
@@ -420,6 +457,9 @@ function showHome({ code = "", nickname = "", challenge = "", goal = null, rules
         : `Seu amigo cavou ${goal} ${goal === 1 ? "bloco" : "blocos"}. Jogue as mesmas perguntas, com as mesmas regras, para tentar superar a marca.`]
     };
     [inPanel("#mode-heading").textContent, inPanel("#mode-description").textContent] = headings[mode];
+    const chips = statsItems(mode);
+    fillChips(inPanel("#home-stats"), chips);
+    inPanel("#home-stats").hidden = !chips.length;
     editor.hidden = !editable();
     setEditorDuel(editor, duel);
     fixed.hidden = editable() || joining;
@@ -525,6 +565,8 @@ async function act(action, details = {}) {
       if (view && view.phase === "question") {
         const search = inPanel("#search");
         if (search && !search.disabled && document.activeElement === document.body) search.focus();
+      } else if (view?.phase === "reveal" && document.activeElement === document.body) {
+        inPanel("#continue")?.focus({ preventScroll: true });
       }
     }
   }
@@ -610,16 +652,21 @@ function render() {
   $("#leave").hidden = false;
   const screen = `${view.phase}/${view.round}`;
   if (rendered !== screen) {
+    // Só conta a partida quando o fim acontece nesta aba: recarregar a tela final não conta de novo.
+    const ended = view.phase === "finished" && rendered.startsWith("reveal/");
     rendered = screen;
     error();
     clearOverlays();
     if (view.phase === "lobby") renderLobby();
     if (view.phase === "question" || view.phase === "reveal") renderRound();
-    if (view.phase === "finished") renderFinish();
+    if (view.phase === "finished") renderFinish(ended);
     const target = view.phase === "question"
       ? matchMedia("(pointer: fine)").matches ? inPanel("#search") : inHud("[data-heading]")
       : view.phase === "reveal" ? inPanel("#continue") : inPanel("[data-heading]");
+    // Tela nova começa do topo; o campo de resposta continua visível em telas baixas.
+    scrollTo({ top: 0 });
     target?.focus({ preventScroll: true });
+    if (target?.id === "search") target.scrollIntoView({ block: "nearest" });
     emit("screen", { phase: view.phase, round: view.round, rounds: view.rounds, mode: view.mode });
     if (view.phase === "reveal") emit("result", outcomeDetail());
     if (view.phase === "finished") emit("finish", finishDetail());
@@ -787,6 +834,9 @@ function setupAnswer(hints) {
     const name = answerChoice();
     if (name) {
       sentAnswer = { room, round: view.round, name };
+      if (!calm.matches) {
+        inPanel("#dig").animate([{ transform: "scale(.9)" }, { transform: "scale(1.06)" }, { transform: "none" }], { duration: 260, easing: "ease-out" });
+      }
       emit("answer", { name });
       act("answer", { answer: name });
     } else if (!hints && normalized(input.value)) {
@@ -808,14 +858,6 @@ function playerLabel(seat) {
   if (view.mode !== "duel") return "Sua resposta";
   const name = view.players[seat]?.name ?? `Jogador ${seat + 1}`;
   return seat === view.you ? `${name} (você)` : name;
-}
-
-function rarityName(blocks) {
-  if (blocks >= 25) return "Lendária";
-  if (blocks >= 16) return "Épica";
-  if (blocks >= 12) return "Rara";
-  if (blocks >= 8) return "Incomum";
-  return "Comum";
 }
 
 function rarityOf(result) {
@@ -848,6 +890,8 @@ function outcomeItem(seat, result, rules) {
   item.className = "outcome";
   item.dataset.seat = seat;
   item.dataset.kind = result.kind;
+  item.style.setProperty("--i", seat);
+  if (view.mode === "duel" && seat === view.you) item.dataset.self = "";
   const main = document.createElement("div");
   const who = document.createElement("span");
   who.className = "outcome-who";
@@ -878,12 +922,18 @@ function outcomeItem(seat, result, rules) {
 function showReward(result) {
   reward.hidden = false;
   reward.className = `round-reward ${result.blocks ? "gain" : "no-gain"}`;
+  reward.dataset.tier = result.blocks ? normalized(rarityName(result.blocks)) : "";
   const headline = document.createElement("strong");
-  if (result.blocks) headline.textContent = `+${result.blocks} ${result.blocks === 1 ? "bloco" : "blocos"}`;
+  const format = blocks => `+${blocks} ${blocks === 1 ? "bloco" : "blocos"}`;
+  const count = document.createElement("span");
+  count.setAttribute("aria-hidden", "true");
+  if (result.blocks) headline.append(count, Object.assign(document.createElement("span"), { className: "sr-only", textContent: format(result.blocks) }));
   else headline.textContent = result.kind === "timeout" ? "Tempo esgotado" : "Resposta incorreta";
   const rarity = document.createElement("span");
   rarity.textContent = result.kind === "duplicate" ? "Resposta repetida" : result.blocks ? rarityName(result.blocks) : "0 blocos";
+  rarity.dataset.rarity = normalized(rarityOf(result));
   reward.replaceChildren(headline, rarity);
+  if (result.blocks) countUp(count, result.blocks, format);
 }
 
 function renderTags() {
@@ -893,6 +943,7 @@ function renderTags() {
     tag.className = "miner-tag";
     tag.dataset.seat = seat;
     tag.dataset.kind = result.kind;
+    tag.style.setProperty("--i", seat);
     if (seat === view.you) tag.dataset.self = "";
     tag.style.setProperty("--x", `var(--miner-${seat}-x)`);
     tag.style.setProperty("--y", `var(--miner-${seat}-y)`);
@@ -1018,7 +1069,7 @@ function renderHistory(duel) {
   }
 }
 
-function renderFinish() {
+function renderFinish(ended) {
   template("finish");
   const duel = view.mode === "duel";
   const ranking = view.players.map((player, seat) => ({ ...player, seat })).sort((a, b) => b.depth - a.depth);
@@ -1041,10 +1092,23 @@ function renderFinish() {
         best > challengeGoal ? "Você superou a marca." : "A marca ficou com seu amigo.";
       description.textContent += ` ${comparison} A meta era ${challengeGoal} ${challengeGoal === 1 ? "bloco" : "blocos"}.`;
     }
-    const share = inPanel("#share-challenge");
+    const share = inPanel("#share-result");
     share.hidden = false;
-    share.addEventListener("click", shareChallenge);
+    share.addEventListener("click", shareResult);
   }
+  const day = /^dia-(\d{8})$/.exec(view.challenge ?? "")?.[1];
+  // Um desafio recebido com a edição de hoje vale como o desafio do dia.
+  const mode = view.mode === "challenge" && day === dayKey() ? "daily" : view.mode;
+  if (ended) {
+    const blocks = view.players[Math.max(0, view.you)]?.depth ?? 0;
+    const { stats, record } = recordGame(loadStats(), { mode, day, blocks });
+    local.set(statsKey, stats);
+    inPanel("#record-badge").hidden = !record;
+    if (record) emit("record", { mode, blocks });
+  }
+  const chips = duel ? [] : statsItems(mode);
+  fillChips(inPanel("#finish-stats"), chips);
+  inPanel("#finish-stats").hidden = !chips.length;
   const list = inPanel("#final-depths");
   for (const { depth, seat } of ranking) {
     list.append(rankingItem(seat, depth, duel ? ranking.findIndex(player => player.depth === depth) + 1 : 0));
@@ -1060,20 +1124,41 @@ function renderFinish() {
   renderHistory(duel);
 }
 
-async function shareChallenge() {
+// Uma ação só: o resultado leva o link do desafio, e quem abrir joga as mesmas perguntas com as mesmas regras.
+async function shareResult() {
   const url = urlFor(view.challenge, "desafio");
   url.searchParams.set("meta", view.players[0].depth);
   if (view.challenge?.startsWith("livre-")) url.searchParams.set("regras", encodeRules(rulesOf(view)));
+  const seat = Math.max(0, view.you);
+  const text = shareText({
+    challenge: view.challenge,
+    blocks: view.players[seat].depth,
+    results: view.history.filter(entry => Array.isArray(entry?.results)).map(entry => entry.results[seat]),
+    url: url.href
+  });
   const status = inPanel("#share-status");
   status.hidden = false;
+  // A folha de compartilhamento só aparece em telas de toque; no computador, copiar é o esperado.
+  if (navigator.share && matchMedia("(pointer: coarse)").matches) {
+    try {
+      await navigator.share({ text });
+      status.textContent = "Resultado compartilhado!";
+      return;
+    } catch (failure) {
+      if (failure.name === "AbortError") {
+        status.hidden = true;
+        return;
+      }
+    }
+  }
   try {
-    await navigator.clipboard.writeText(url.href);
-    status.textContent = "Link do desafio copiado. Quem abrir joga as mesmas perguntas com as mesmas regras.";
+    await navigator.clipboard.writeText(text);
+    status.textContent = "Resultado copiado! Quem abrir o link joga as mesmas perguntas com as mesmas regras.";
   } catch {
-    const link = document.createElement("a");
-    link.href = url.href;
-    link.textContent = "Link do desafio";
-    status.replaceChildren(link);
+    const box = Object.assign(document.createElement("textarea"), { value: text, readOnly: true, rows: 3 });
+    box.setAttribute("aria-label", "Resultado para copiar");
+    status.replaceChildren("Copie o resultado:", box);
+    box.select();
   }
 }
 
@@ -1148,12 +1233,17 @@ function updateTimer() {
     if (view.phase === "question" && tick !== lastTick) {
       lastTick = tick;
       emit("tick", { seconds, total });
+      if (seconds > 0 && seconds <= 5 && !calm.matches) {
+        timer.animate([{ transform: "scale(1.4)" }, { transform: "none" }], { duration: 450, easing: "cubic-bezier(.2, .8, .3, 1)" });
+      }
     }
     setText(timer, String(seconds));
-    timer.parentElement.classList.toggle("urgent", seconds <= 5);
     const bar = inHud("#time-bar");
     bar.value = remaining;
-    bar.classList.toggle("urgent", seconds <= 5);
+    for (const element of [timer.parentElement, bar]) {
+      element.classList.toggle("urgent", seconds <= 5);
+      element.classList.toggle("warn", seconds > 5 && seconds <= 10);
+    }
   }
   const countdown = inPanel("#reveal-timer");
   if (countdown) {
@@ -1183,6 +1273,18 @@ $("#help").addEventListener("click", () => {
   $("#instructions").showModal();
 });
 $("#leave").addEventListener("click", () => leave());
+// Teclado virtual aberto: a mina encolhe para a pergunta e o campo de resposta caberem juntos na tela.
+function fitKeyboard() {
+  const screen = window.visualViewport;
+  const open = Boolean(screen) && game.dataset.phase === "question" && document.activeElement?.id === "search"
+    && innerHeight - screen.height * screen.scale > 120;
+  if (game.hasAttribute("data-keyboard") !== open) game.toggleAttribute("data-keyboard", open);
+  if (!open) return;
+  game.style.setProperty("--visible", `${Math.round(screen.height)}px`);
+  window.scrollBy(0, $(".mine-viewport").getBoundingClientRect().top - screen.offsetTop);
+}
+window.visualViewport?.addEventListener("resize", fitKeyboard);
+document.addEventListener("focusin", fitKeyboard);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
 setInterval(poll, 950);
 setInterval(updateTimer, 150);

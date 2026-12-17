@@ -25,7 +25,7 @@
       <div class="header-actions">
         <button id="leave" class="text-button" type="button" hidden>Sair</button>
         <button id="help" class="outline-button" type="button">
-          <span class="help-icon" aria-hidden="true">?</span> Como jogar
+          <span class="help-icon" aria-hidden="true">?</span><span class="help-label">Como jogar</span>
         </button>
       </div>
     </header>
@@ -55,6 +55,18 @@
           </nav>
           <h1 class="title compact" id="mode-heading">Escavação do dia</h1>
           <p id="mode-description">Perguntas de Minecraft. Quanto menos óbvia a resposta, mais blocos você cava.</p>
+          <ul id="home-stats" class="rule-chips stats-chips" aria-label="Suas marcas" hidden></ul>
+          <section id="intro" class="intro-card" aria-labelledby="intro-title" hidden>
+            <div class="intro-top">
+              <h2 id="intro-title">Como funciona</h2>
+              <button id="intro-close" class="text-button" type="button">Entendi</button>
+            </div>
+            <ol>
+              <li>Leia a pergunta e digite uma resposta antes do tempo acabar.</li>
+              <li>Resposta certa cava blocos. Quanto menos óbvia, mais fundo: até 25 por rodada.</li>
+              <li>Volte todo dia para o desafio novo e mantenha sua sequência.</li>
+            </ol>
+          </section>
           <form id="entrance" class="entrance">
             <div id="name-input" class="field" hidden>
               <label for="nickname">Seu apelido</label>
@@ -212,13 +224,15 @@
 
   <template id="finish-template">
     <span class="podium-icon brand-icon" aria-hidden="true"><i></i></span>
+    <p id="record-badge" class="record-badge" hidden>Novo recorde!</p>
     <h1 class="title compact" data-heading tabindex="-1"></h1>
     <p data-description></p>
+    <ul id="finish-stats" class="rule-chips stats-chips" aria-label="Suas marcas" hidden></ul>
     <ol class="ranking" id="final-depths"></ol>
     <div class="finish-actions">
       <button type="button" class="primary-button" id="rematch">Jogar de novo</button>
       <button type="button" class="outline-button" id="adjust" hidden>Ajustar partida</button>
-      <button type="button" class="outline-button" id="share-challenge" hidden>Compartilhar desafio</button>
+      <button type="button" class="outline-button" id="share-result" hidden>Compartilhar resultado</button>
     </div>
     <p id="share-status" class="examples" role="status" hidden></p>
     <section class="history-section" id="history-section" aria-labelledby="history-title" hidden>
