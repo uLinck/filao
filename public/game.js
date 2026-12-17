@@ -1,4 +1,5 @@
 import { layerName, setMineDepths } from "./mine.js";
+import { categories, version } from "./catalog.js";
 
 const $ = selector => document.querySelector(selector);
 const game = $(".game");
@@ -52,7 +53,7 @@ async function request(action, code, token, details = {}) {
   const response = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ key: token, ...details }),
+    body: JSON.stringify({ key: token, catalogVersion: version, ...details }),
     signal: AbortSignal.timeout(6_000)
   });
   let data;
@@ -280,13 +281,21 @@ function rebuildOptions() {
   const input = $("#search");
   const search = normalized(input.value);
   const terms = search.split(/\s+/).filter(Boolean);
-  matches = view.question.options.filter(option => {
+  const options = view.question.options ?? categories[view.question.category];
+  const found = search ? options.filter(option => {
     const name = normalized(option);
     return terms.every(term => name.includes(term));
-  });
+  }) : [];
+  const relevance = name => {
+    const option = normalized(name);
+    if (option === search) return 0;
+    return option.startsWith(search) ? 1 : 2;
+  };
+  matches = found.sort((a, b) => relevance(a) - relevance(b)).slice(0, 32);
   activeIndex = -1;
   const list = $("#suggestions");
   list.replaceChildren();
+  list.hidden = matches.length === 0;
   matches.forEach((name, index) => {
     const option = document.createElement("div");
     option.className = "suggestion";
@@ -300,12 +309,11 @@ function rebuildOptions() {
     option.addEventListener("click", () => selectOption(name));
     list.append(option);
   });
-  if (matches.length === 0) {
-    const empty = document.createElement("p");
-    empty.className = "no-results";
-    empty.textContent = "Nenhuma opção com esse nome.";
-    list.append(empty);
-  }
+  const hint = $("#search-status");
+  if (search && !matches.length) hint.textContent = "Nenhuma opção com esse texto.";
+  else if (found.length > matches.length) hint.textContent = `${found.length} opções. Continue digitando para refinar.`;
+  else hint.textContent = "";
+  hint.hidden = !hint.textContent;
   input.removeAttribute("aria-activedescendant");
   input.setAttribute("aria-expanded", String(matches.length > 0));
   list.scrollTop = 0;
@@ -390,7 +398,7 @@ function renderRound() {
   for (const [index, result] of view.results.entries()) {
     let detail = result.name;
     if (result.kind === "timeout") detail = "Tempo esgotado";
-    if (result.kind === "wrong") detail += " · fora da categoria";
+    if (result.kind === "wrong") detail += " · não atende à pergunta";
     if (result.kind === "duplicate") detail += " · resposta repetida";
     $("#outcomes").append(outcomeElement(index, detail, `+${result.blocks}`));
   }

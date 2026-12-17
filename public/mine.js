@@ -1,14 +1,14 @@
 const canvas = document.querySelector("#shaft");
 const ctx = canvas.getContext("2d");
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
-const colors = ["#d6f56c", "#87dce0"];
+const colors = ["#b9ed79", "#8ee8ef"];
 const terrain = [
-  { from: 0, name: "Superfície", rock: ["#524334", "#594837", "#5f4e3b", "#493c2e"] },
-  { from: 6, name: "Cascalho", rock: ["#47483b", "#4c4d3d", "#424437", "#525140"] },
-  { from: 19, name: "Pedra", rock: ["#353d3a", "#38423c", "#303933", "#3d4540"] },
-  { from: 45, name: "Ardósia", rock: ["#34333e", "#383744", "#302f39", "#3d3a46"] },
-  { from: 82, name: "Basalto", rock: ["#3a3040", "#423444", "#332a3a", "#49374a"] },
-  { from: 120, name: "Magma", rock: ["#4c3336", "#593737", "#452e33", "#503432"] }
+  { from: 0, name: "Superfície", rock: ["#795038", "#895c3e", "#986945", "#613e2c"] },
+  { from: 6, name: "Cascalho", rock: ["#655a49", "#6c6351", "#514d40", "#756958"] },
+  { from: 19, name: "Pedra", rock: ["#4e5250", "#575d56", "#444c49", "#64695f"] },
+  { from: 45, name: "Ardósia", rock: ["#3e404b", "#454953", "#363841", "#515661"] },
+  { from: 82, name: "Basalto", rock: ["#3b343c", "#4d414a", "#322d34", "#56474e"] },
+  { from: 120, name: "Magma", rock: ["#543035", "#65373b", "#48292c", "#733f3c"] }
 ];
 const oreColors = [null, "#c1a16f", "#8eb084", "#7cc1af", "#b08dd5", "#e89262"];
 const width = 480;
@@ -55,23 +55,25 @@ function mountain(points, offset, color) {
 }
 
 function tree(x, y, size) {
-  rect(x, y - size * 4, 3, size * 4, "#4a5040");
-  for (let branch = 0; branch < 4; branch++) {
-    rect(x - branch * size, y - size * (7 - branch), 3 + branch * size * 2, size + 1, "#3b5340");
-  }
+  rect(x - 2, y - size * 5, 5, size * 5, "#795539");
+  rect(x + 1, y - size * 5, 2, size * 5, "#553e2c");
+  rect(x - size * 2, y - size * 5, size * 4, size * 2, "#42633a");
+  rect(x - size * 1.5, y - size * 6, size * 3, size * 2, "#5c8443");
+  rect(x - size, y - size * 7, size * 2, size * 2, "#78a34f");
+  rect(x + size * .6, y - size * 4, size * 1.3, size, "#375636");
 }
 
 function drawSky() {
-  rect(0, 0, width, ground, "#283e39");
-  rect(65, 17, 22, 22, "#a1aa75");
-  rect(70, 12, 12, 32, "#a1aa75");
-  rect(61, 23, 30, 10, "#a1aa75");
-  rect(70, 17, 12, 7, "#c3c48a");
-  rect(106, 23, 48, 3, "#536458");
-  rect(122, 27, 50, 3, "#536458");
-  rect(345, 15, 47, 3, "#536458");
-  mountain([40, 27, 52, 37, 25, 51, 57, 37, 17, 29, 34], 0, "#3c5548");
-  mountain([20, 31, 15, 20, 41, 46, 25, 19, 34, 28, 13], 31, "#34493b");
+  rect(0, 0, width, ground, "#79bbce");
+  rect(0, 37, width, ground - 37, "#a0ccd0");
+  rect(61, 11, 26, 26, "#fae9ac");
+  rect(61, 11, 26, 4, "#fff3cc");
+  rect(146, 17, 60, 8, "#e4eee4");
+  rect(157, 12, 29, 7, "#e4eee4");
+  rect(345, 10, 47, 7, "#e4eee4");
+  rect(361, 6, 21, 6, "#e4eee4");
+  mountain([46, 39, 52, 37, 32, 51, 57, 37, 28, 43, 39], 0, "#6e9a8b");
+  mountain([20, 31, 15, 20, 41, 46, 25, 19, 34, 28, 13], 31, "#547a59");
   tree(48, 79, 6);
   tree(73, 79, 4);
   tree(393, 79, 6);
@@ -79,8 +81,8 @@ function drawSky() {
   tree(446, 79, 5);
   for (let x = 0; x < width; x += 8) {
     const grass = random(x, 1);
-    rect(x, ground - grass * 3, 8, 6, grass > .55 ? "#829d4d" : "#728b45");
-    if (grass > .8) rect(x + 2, ground - 6, 2, 6, "#9caa5d");
+    rect(x, ground - grass * 3, 8, 6, grass > .55 ? "#9bb855" : "#668b42");
+    if (grass > .8) rect(x + 2, ground - 6, 2, 6, "#bdcf64");
   }
 }
 
@@ -106,8 +108,8 @@ function drawEarth(worldY, block) {
       const value = random(col, row);
       const x = col * tileWidth;
       rect(x, y, tileWidth, Math.ceil(block), rock[Math.floor(value * rock.length)]);
-      if (value > .32) rect(x + 2, y + block * .26, 4 + value * 5, 1, rock[3]);
-      if (value < .35 && block > 4) rect(x + 8, y + block * .62, 3, 2, "#252d2a");
+      if (value > .32) rect(x + 2, y + block * .26, 4 + value * 5, 2, rock[3]);
+      if (value < .35 && block > 4) rect(x + 8, y + block * .62, 3, 2, rock[0]);
       if (value > .925 && index) mineral(x + 5, y + block * .2, oreColors[index], block, value);
     }
   }
@@ -142,6 +144,12 @@ function drawLane(x, depth, block, index, y) {
     const firstRung = Math.max(0, Math.floor((viewTop - ground) / 10));
     for (let rung = firstRung; mouth + rung * 10 < end; rung++) {
       rect(x - 12, mouth + rung * 10, 24, 2, "#6e5840");
+      if (rung % 5 === 2 && mouth + rung * 10 + 8 < end) {
+        const lampY = mouth + rung * 10 + 1;
+        rect(x + 12, lampY + 1, 2, 7, "#a46d40");
+        rect(x + 11, lampY, 4, 4, "#f5bb56");
+        rect(x + 12, lampY - 1, 2, 3, "#fceaa2");
+      }
     }
     rect(x - 17, end + 2, 34, 2, colors[index]);
   }
@@ -190,7 +198,7 @@ function render(time) {
     ctx.restore();
   }
   drawEarth(y, viewScale);
-  if (y > 0) rect(0, y, width, 3, "#8da358");
+  if (y > 0) rect(0, y, width, 3, "#8db64e");
   lanes.forEach((x, index) => drawLane(x, drawn[index], viewScale, index, y));
   drawRuler(y, viewScale);
   if (drawn.some((value, index) => value !== targets[index]) || viewScale !== preferredScale || viewTop !== scroll) {

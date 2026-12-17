@@ -1,4 +1,5 @@
 import { questions } from "./questions.js";
+import catalog from "./catalog/java-1.21.11.json" with { type: "json" };
 
 export const ROUND_COUNT = 7;
 const ANSWER_TIME = 15_000;
@@ -21,13 +22,21 @@ function newPlayer(name, key) {
   return { name, key, depth: 0 };
 }
 
-function drawQuestions() {
-  const indices = questions.map((_, index) => index);
+function drawQuestions(bank) {
+  const indices = bank.map((_, index) => index);
   for (let index = indices.length - 1; index > 0; index--) {
     const other = Math.floor(Math.random() * (index + 1));
     [indices[index], indices[other]] = [indices[other], indices[index]];
   }
   return indices.slice(0, ROUND_COUNT);
+}
+
+function questionAt(room) {
+  return (room.bank === catalog.version ? catalog.prompts : questions)[room.draw[room.round]];
+}
+
+function optionsFor(question) {
+  return question.options ?? catalog.categories[question.category];
 }
 
 function openRound(room, now) {
@@ -39,7 +48,7 @@ function openRound(room, now) {
 
 function updatePhase(room, now) {
   if (room.phase === "question" && (now >= room.deadline || room.answers.every(Boolean))) {
-    const question = questions[room.draw[room.round]];
+    const question = questionAt(room);
     const bases = room.answers.map(answer => Object.hasOwn(question.scores, answer?.name)
       ? question.scores[answer.name]
       : 0);
@@ -69,11 +78,12 @@ function updatePhase(room, now) {
   return false;
 }
 
-function roomView(room, key, now) {
+function roomView(room, key, now, catalogVersion) {
   const you = room.players.findIndex(player => player?.key === key);
   const question = room.phase === "question" || room.phase === "reveal"
-    ? questions[room.draw[room.round]]
+    ? questionAt(room)
     : null;
+  const sendOptions = question && (question.options || catalogVersion !== catalog.version);
   return {
     code: room.code,
     you,
@@ -83,7 +93,11 @@ function roomView(room, key, now) {
     deadline: room.deadline,
     serverTime: now,
     players: room.players.map(player => player && { name: player.name, depth: player.depth }),
-    question: question && { category: question.category, prompt: question.prompt, options: question.options },
+    question: question && {
+      category: question.category,
+      prompt: question.prompt,
+      options: sendOptions ? optionsFor(question) : undefined
+    },
     answered: room.answers.map(Boolean),
     ready: room.ready,
     results: room.phase === "reveal" ? room.results : null,
@@ -115,8 +129,10 @@ function perform(room, you, key, action, input, now) {
     room.players.forEach(player => { player.depth = 0; });
     room.round = 0;
     const previousDraw = room.draw;
-    room.draw = drawQuestions();
-    if (room.draw[0] === previousDraw[0]) room.draw.push(room.draw.shift());
+    const sameBank = room.bank === catalog.version;
+    room.bank = catalog.version;
+    room.draw = drawQuestions(catalog.prompts);
+    if (sameBank && room.draw[0] === previousDraw[0]) room.draw.push(room.draw.shift());
     openRound(room, now);
     return true;
   }
@@ -127,8 +143,8 @@ function perform(room, you, key, action, input, now) {
     return true;
   }
   if (action === "answer" && room.phase === "question" && !room.answers[you]) {
-    const question = questions[room.draw[room.round]];
-    if (!question.options.includes(input.answer)) throw new RoomError("Escolha uma opção da lista.");
+    const question = questionAt(room);
+    if (!optionsFor(question).includes(input.answer)) throw new RoomError("Escolha uma opção do filtro.");
     room.answers[you] = { name: input.answer };
     return true;
   }
@@ -150,7 +166,7 @@ export async function handleRooms(action, code, input, store, now = Date.now()) 
           code: roomCode(), phase: "lobby", players: [host, null], deadline: null,
           draw: [], round: 0, answers: [null, null], ready: [false, false]
         };
-        if (await store.insert(room, now + ROOM_LIFETIME)) return { value: roomView(room, key, now) };
+        if (await store.insert(room, now + ROOM_LIFETIME)) return { value: roomView(room, key, now, input.catalogVersion) };
       }
     } else {
       for (let attempt = 0; attempt < 6; attempt++) {
@@ -164,7 +180,7 @@ export async function handleRooms(action, code, input, store, now = Date.now()) 
         if (advanced || acted || revealed) {
           if (!await store.save(room, record.version)) continue;
         }
-        return { value: roomView(room, key, now) };
+        return { value: roomView(room, key, now, input.catalogVersion) };
       }
     }
     throw new RoomError("A sala está ocupada. Tente novamente.", 503);

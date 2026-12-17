@@ -9,7 +9,7 @@
   <link rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAABlSURBVDhPYzCyU/lPTcyALkAppo+B177mEIXR9WE1EF0TIYyuH8VAdMXE4mFq4MTVvjjxqIEIDj5D0Q3BZhhWA3EZim4QNsNwGojNUGIMw2sguqHEGEbQQGRDiTGMKANJxYPfQAATWVseWbtGAwAAAABJRU5ErkJggg==">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=DM+Sans:wght@400;500;600;700&family=Pixelify+Sans:wght@500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
   <script type="module" src="game.js"></script>
 </head>
@@ -21,7 +21,7 @@
         <span>FILÃO</span>
       </div>
       <div class="header-actions">
-        <button id="leave" class="text-button" type="button" hidden>Sair da sala</button>
+        <button id="leave" class="text-button" type="button" aria-label="Sair da sala" hidden>Sair</button>
         <button id="help" class="outline-button" type="button">
           <span class="help-icon" aria-hidden="true">?</span> Como jogar
         </button>
@@ -50,7 +50,7 @@
       <section class="panel" aria-label="Partida">
         <div id="connection" class="connection" role="status" hidden>Reconectando com a sala…</div>
         <div id="panel-body" class="panel-body">
-          <h1 class="title">Quem chega<br>mais fundo?</h1>
+          <h1 class="title">Quem chega<br> mais fundo?</h1>
           <p>Traga um amigo para um duelo de perguntas sobre Minecraft. Quanto menos óbvia a resposta, mais blocos você cava.</p>
           <form id="entrance" class="entrance">
             <label for="nickname">Seu apelido</label>
@@ -77,10 +77,11 @@
     </div>
     <ol class="rules">
       <li>Crie uma sala e envie o link ao seu amigo. Vocês respondem à mesma pergunta ao mesmo tempo.</li>
-      <li>Você tem 15 segundos para encontrar uma resposta na lista e confirmar. Uma resposta certa vale de 4 a 24 blocos conforme a raridade estimada.</li>
+      <li>Você tem 15 segundos para digitar e escolher uma opção filtrada. Uma resposta certa vale de 4 a 24 blocos conforme a raridade estimada.</li>
       <li>Se os dois acertarem com a mesma resposta, ela vale metade. Erro ou tempo esgotado vale zero.</li>
       <li>Depois de sete rodadas, vence quem tiver cavado mais blocos.</li>
     </ol>
+    <p class="game-version">Perguntas baseadas no Minecraft Java 1.21.11.</p>
   </dialog>
 
   <template id="lobby-template">
@@ -111,8 +112,9 @@
       <h1 class="question" data-heading tabindex="-1"></h1>
       <form id="answer-form" class="answer-form">
         <label for="search">Sua resposta</label>
-        <input id="search" type="search" autocomplete="off" spellcheck="false" placeholder="Buscar na lista…" role="combobox" aria-autocomplete="list" aria-controls="suggestions" aria-expanded="false">
-        <div id="suggestions" class="suggestions" role="listbox" aria-label="Respostas disponíveis"></div>
+        <input id="search" type="search" autocomplete="off" spellcheck="false" placeholder="Digite para buscar…" role="combobox" aria-autocomplete="list" aria-controls="suggestions" aria-describedby="search-status" aria-expanded="false">
+        <div id="suggestions" class="suggestions" role="listbox" aria-label="Opções correspondentes" hidden></div>
+        <p id="search-status" class="search-status" role="status" hidden></p>
         <button id="dig" type="submit" class="primary-button" disabled>Cavar</button>
       </form>
       <p id="answer-status" class="answer-status" role="status" hidden></p>
