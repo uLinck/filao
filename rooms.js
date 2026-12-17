@@ -1,13 +1,17 @@
-import { questions } from "./questions.js";
-import catalog from "./catalog/java-1.21.11.json" with { type: "json" };
+import catalog from "./catalog/catalog.json" with { type: "json" };
 
-export const ROUND_COUNT = 7;
 const ROOM_CAPACITY = 4;
-const ANSWER_TIME = 15_000;
-const REVEAL_TIME = 20_000;
 const ROOM_LIFETIME = 3 * 60 * 60 * 1_000;
-const MINIMUM_SAMPLE = 8;
-const COMMON_SHARE = 0.25;
+const CATEGORIES = Object.keys(catalog.categories);
+const LEVELS = ["facil", "misto", "dificil"];
+const SECONDS = [15, 20, 30, 45, 60, 90, 120];
+const REVEAL_SECONDS = [10, 20, 30, 60];
+// The estimated rarity counts as this many answers until real answers outweigh it.
+const PRIOR_VOTES = 12;
+const PERCENT_SAMPLE = 10;
+const TIER_BLOCKS = [0, 3, 7, 12, 18, 24];
+const COMMON_SHARE = Math.log(0.3);
+const RARE_SHARE = Math.log(0.005);
 const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const brazilDay = new Intl.DateTimeFormat("en-CA", {
   timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit"
@@ -48,13 +52,50 @@ function dayKey(now) {
   return `${year}${month}${day}`;
 }
 
-function drawQuestions(bank, random) {
-  const indices = bank.map((_, index) => index);
-  for (let index = indices.length - 1; index > 0; index--) {
-    const other = Math.floor(random() * (index + 1));
-    [indices[index], indices[other]] = [indices[other], indices[index]];
+export function normalizeSettings(input) {
+  const raw = input && typeof input === "object" ? input : {};
+  const choose = (value, options, fallback) => options.includes(value) ? value : fallback;
+  const categories = Array.isArray(raw.categories) ? CATEGORIES.filter(name => raw.categories.includes(name)) : [];
+  return {
+    rounds: Number.isInteger(raw.rounds) ? Math.min(15, Math.max(3, raw.rounds)) : 7,
+    seconds: choose(raw.seconds, SECONDS, 30),
+    level: choose(raw.level, LEVELS, "facil"),
+    categories: categories.length ? categories : CATEGORIES,
+    hints: raw.hints !== false,
+    split: raw.split !== false,
+    reveal: choose(raw.reveal, REVEAL_SECONDS, 30)
+  };
+}
+
+function poolFor({ level, categories }) {
+  const matching = keep => catalog.prompts.flatMap((question, index) => keep(question) ? [index] : []);
+  const pool = matching(question => categories.includes(question.category)
+    && (level === "misto" || question.level === level));
+  if (pool.length) return pool;
+  const anyLevel = matching(question => categories.includes(question.category));
+  return anyLevel.length ? anyLevel : matching(() => true);
+}
+
+// Deals one question per category in turn, so a match never repeats a theme back to back.
+function drawQuestions(pool, count, random) {
+  const shuffle = list => {
+    for (let index = list.length - 1; index > 0; index--) {
+      const other = Math.floor(random() * (index + 1));
+      [list[index], list[other]] = [list[other], list[index]];
+    }
+    return list;
+  };
+  const byCategory = new Map();
+  for (const index of pool) {
+    const category = catalog.prompts[index].category;
+    byCategory.set(category, [...byCategory.get(category) ?? [], index]);
   }
-  return indices.slice(0, ROUND_COUNT);
+  const queues = shuffle([...byCategory.values()].map(shuffle));
+  const draw = [];
+  while (draw.length < count && queues.some(queue => queue.length)) {
+    for (const queue of queues) if (queue.length && draw.length < count) draw.push(queue.pop());
+  }
+  return draw;
 }
 
 function solo(room) {
@@ -62,16 +103,12 @@ function solo(room) {
 }
 
 function questionAt(room) {
-  return (room.bank === catalog.version ? catalog.prompts : questions)[room.draw[room.round]];
-}
-
-function optionsFor(question) {
-  return question.options ?? catalog.categories[question.category];
+  return catalog.prompts[room.draw[room.round]];
 }
 
 function openRound(room, now) {
   room.phase = "question";
-  room.deadline = now + ANSWER_TIME;
+  room.deadline = now + room.settings.seconds * 1_000;
   room.answers = room.players.map(() => null);
   room.ready = room.players.map(() => false);
 }
@@ -81,75 +118,85 @@ function startGame(room, now) {
   room.players.forEach(player => { player.depth = 0; });
   room.round = 0;
   room.history = [];
-  const previousFirst = room.bank === catalog.version ? room.draw[0] : undefined;
-  room.bank = catalog.version;
   if (room.mode === "daily") room.challenge = `dia-${dayKey(now)}`;
   if (room.mode === "random") room.challenge = `livre-${roomCode()}`;
   const isSolo = solo(room);
-  room.draw = drawQuestions(catalog.prompts, isSolo ? randomFor(room.challenge) : Math.random);
-  if (!isSolo && room.draw[0] === previousFirst) room.draw.push(room.draw.shift());
+  let pool = poolFor(room.settings);
+  const unseen = pool.filter(index => !room.draw.includes(index));
+  if (!isSolo && room.bank === catalog.version && unseen.length >= room.settings.rounds) pool = unseen;
+  room.bank = catalog.version;
+  room.draw = drawQuestions(pool, room.settings.rounds, isSolo ? randomFor(room.challenge) : Math.random);
   openRound(room, now);
 }
 
-async function measureRarity(day, question, store) {
-  const counts = await store.frequencies(day, question.prompt);
-  const answers = Object.entries(question.scores);
-  const sampled = answers.reduce((total, [name]) => total + (counts[name] ?? 0), 0);
-  if (sampled < MINIMUM_SAMPLE) {
-    return {
-      scores: question.scores,
-      sampled,
-      estimated: true,
-      common: [...answers].sort((a, b) => a[1] - b[1]).slice(0, 3).map(([name]) => ({ name })),
-      rare: [...answers].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([name]) => ({ name }))
-    };
+function reopen(room) {
+  room.phase = "lobby";
+  room.round = 0;
+  room.deadline = null;
+  room.history = [];
+  room.players.forEach(player => { player.depth = 0; });
+  room.answers = room.players.map(() => null);
+  room.ready = room.players.map(() => false);
+}
+
+const priorShare = blocks => Math.exp(RARE_SHARE + (25 - blocks) / 23 * (COMMON_SHARE - RARE_SHARE));
+const blocksForShare = share => Math.round(25 - 23 * Math.min(1, Math.max(0,
+  (Math.log(share) - RARE_SHARE) / (COMMON_SHARE - RARE_SHARE))));
+
+// Blends each answer's estimated tier with how often real players gave it (last 30 days).
+export function rarity(question, counts) {
+  const answers = Object.entries(question.answers).map(([name, tier]) => ({ name, tier, votes: counts[name] ?? 0 }));
+  const sampled = answers.reduce((total, answer) => total + answer.votes, 0);
+  for (const answer of answers) {
+    answer.share = (PRIOR_VOTES * priorShare(TIER_BLOCKS[answer.tier]) + answer.votes) / (PRIOR_VOTES + sampled);
+    answer.blocks = blocksForShare(answer.share);
+    answer.percent = sampled >= PERCENT_SAMPLE ? Math.round(answer.votes * 100 / sampled) : null;
+    answer.order = randomFor(question.id + answer.name)();
   }
-  const byFrequency = answers.map(([name]) => ({ name, votes: counts[name] ?? 0 }))
-    .sort((a, b) => b.votes - a.votes);
-  const commonVotes = sampled * COMMON_SHARE;
-  const scores = Object.fromEntries(byFrequency.map(({ name, votes }) =>
-    [name, 25 - Math.round(23 * Math.min(1, votes / commonVotes))]));
-  const withPercent = ({ name, votes }) => ({ name, percent: Math.round(votes * 100 / sampled) });
+  const estimated = sampled < PRIOR_VOTES;
+  const ranked = [...answers].sort((a, b) => b.share - a.share || a.tier - b.tier || a.order - b.order);
+  const common = (estimated ? ranked : ranked.filter(answer => answer.votes > 0)).slice(0, 3);
+  const others = ranked.filter(answer => !common.includes(answer));
+  const recognizable = others.filter(answer => answer.tier <= 4);
+  const rare = (recognizable.length >= 3 ? recognizable : others).slice(-3).reverse();
+  const summary = ({ name, percent }) => ({ name, percent });
   return {
-    scores,
-    sampled,
-    estimated: false,
-    common: byFrequency.filter(answer => answer.votes > 0).slice(0, 3).map(withPercent),
-    rare: byFrequency.slice(-3).reverse().map(withPercent)
+    answers: new Map(answers.map(answer => [answer.name, answer])),
+    insights: { estimated, sampled, common: common.map(summary), rare: rare.map(summary) }
   };
 }
 
 async function updatePhase(room, now, store) {
   if (room.phase === "question" && (now >= room.deadline || room.answers.every(Boolean))) {
     const question = questionAt(room);
-    const day = dayKey(now);
-    const { scores, ...insights } = await measureRarity(day, question, store);
-    const bases = room.answers.map(answer => Object.hasOwn(scores, answer?.name)
-      ? scores[answer.name]
-      : 0);
+    const { answers, insights } = rarity(question, await store.frequencies(question.id));
+    const bases = room.answers.map(answer => answers.get(answer?.name)?.blocks ?? 0);
     const repeats = new Map();
-    for (const [index, answer] of room.answers.entries()) {
+    room.answers.forEach((answer, index) => {
       if (bases[index]) repeats.set(answer.name, (repeats.get(answer.name) ?? 0) + 1);
-    }
+    });
     room.results = room.players.map((player, index) => {
       const name = room.answers[index]?.name ?? "";
       const duplicate = bases[index] > 0 && repeats.get(name) > 1;
-      const blocks = duplicate ? Math.ceil(bases[index] / 2) : bases[index];
+      const blocks = duplicate && room.settings.split ? Math.ceil(bases[index] / 2) : bases[index];
       player.depth += blocks;
-      const kind = !room.answers[index] ? "timeout" : !blocks ? "wrong" : duplicate ? "duplicate" : "correct";
-      return { name, blocks, kind };
+      const kind = !room.answers[index] ? "timeout" : !bases[index] ? "wrong" : duplicate ? "duplicate" : "correct";
+      return { name, kind, blocks, percent: answers.get(name)?.percent ?? null };
     });
     room.insights = insights;
-    room.history ??= [];
-    room.history.push(room.results.map(result => result.blocks));
-    room.vote = { day, question: question.prompt };
+    room.history.push({
+      category: question.category,
+      prompt: question.prompt,
+      results: room.results.map(({ name, kind, blocks }) => ({ name, kind, blocks }))
+    });
+    room.vote = { day: dayKey(now), question: question.id };
     room.phase = "reveal";
-    room.deadline = solo(room) ? null : now + REVEAL_TIME;
+    room.deadline = solo(room) ? null : now + room.settings.reveal * 1_000;
     return true;
   }
 
   if (room.phase === "reveal" && ((room.deadline != null && now >= room.deadline) || room.ready.every(Boolean))) {
-    if (room.round + 1 < ROUND_COUNT) {
+    if (room.round + 1 < room.draw.length) {
       room.round++;
       openRound(room, now);
     } else {
@@ -164,11 +211,8 @@ async function updatePhase(room, now, store) {
 
 function roomView(room, key, now, catalogVersion) {
   const you = room.players.findIndex(player => player?.key === key);
-  const question = room.phase === "question" || room.phase === "reveal"
-    ? questionAt(room)
-    : null;
-  const sendOptions = question && (question.options || catalogVersion !== catalog.version);
-  const insights = room.phase === "reveal" ? room.insights ?? null : null;
+  const question = room.phase === "question" || room.phase === "reveal" ? questionAt(room) : null;
+  const reveal = room.phase === "reveal";
   return {
     code: room.code,
     mode: room.mode ?? "duel",
@@ -177,24 +221,24 @@ function roomView(room, key, now, catalogVersion) {
     you,
     phase: room.phase,
     round: room.round,
-    rounds: ROUND_COUNT,
+    rounds: room.phase === "lobby"
+      ? Math.min(room.settings.rounds, poolFor(room.settings).length)
+      : room.draw.length,
     deadline: room.deadline,
     serverTime: now,
+    settings: room.settings,
     players: room.players.map(player => player && { name: player.name, depth: player.depth }),
     question: question && {
       category: question.category,
+      level: question.level,
       prompt: question.prompt,
-      options: sendOptions ? optionsFor(question) : undefined
+      options: catalogVersion !== catalog.version ? catalog.categories[question.category] : undefined
     },
     answered: room.answers.map(Boolean),
     ready: room.ready,
-    results: room.phase === "reveal" ? room.results : null,
-    insights,
-    history: room.history ?? [],
-    rareExamples: room.phase === "reveal"
-      ? insights?.rare.slice(0, 2).map(({ name }) => name)
-        ?? Object.entries(question.scores).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([name]) => name)
-      : []
+    results: reveal ? room.results : null,
+    insights: reveal ? room.insights ?? null : null,
+    history: room.history ?? []
   };
 }
 
@@ -207,6 +251,14 @@ function playerName(name) {
 }
 
 function perform(room, you, action, input, now) {
+  if (action === "configure") {
+    if (you !== 0 || solo(room)) throw new RoomError("Só quem criou a sala pode mudar as regras.", 403);
+    if (!["lobby", "finished"].includes(room.phase)) throw new RoomError("As regras só mudam entre as partidas.", 409);
+    room.settings = normalizeSettings(input.settings);
+    if (room.phase === "finished") reopen(room);
+    return true;
+  }
+
   if (action === "start" && you === 0 && (solo(room) || room.players[1]) && ["lobby", "finished"].includes(room.phase)) {
     startGame(room, now);
     return true;
@@ -219,7 +271,7 @@ function perform(room, you, action, input, now) {
   }
   if (action === "answer" && room.phase === "question" && !room.answers[you]) {
     const question = questionAt(room);
-    if (!optionsFor(question).includes(input.answer)) throw new RoomError("Escolha uma opção do filtro.");
+    if (!catalog.categories[question.category].includes(input.answer)) throw new RoomError("Escolha uma opção do filtro.");
     room.answers[you] = { name: input.answer };
     return true;
   }
@@ -239,13 +291,15 @@ export async function handleRooms(action, code, input, store, now = Date.now()) 
       if (mode === "challenge" && (typeof input.challenge !== "string" || !challengePattern.test(input.challenge))) {
         throw new RoomError("Este link de desafio é inválido.");
       }
+      const daily = mode === "daily" || (mode === "challenge" && input.challenge.startsWith("dia-"));
       const host = newPlayer(mode === "duel" ? playerName(input.name) : "Você", key);
       await store.expire(now);
       for (let attempt = 0; attempt < 5; attempt++) {
         const room = {
           code: roomCode(), phase: "lobby", players: [host], deadline: null,
-          draw: [], round: 0, answers: [null], ready: [false], mode,
-          challenge: mode === "challenge" ? input.challenge : null
+          draw: [], round: 0, answers: [null], ready: [false], mode, history: [],
+          challenge: mode === "challenge" ? input.challenge : null,
+          settings: normalizeSettings(daily ? null : input.settings)
         };
         if (solo(room)) {
           startGame(room, now);
@@ -257,8 +311,14 @@ export async function handleRooms(action, code, input, store, now = Date.now()) 
         const record = await store.load(code, now);
         if (!record) throw new RoomError("Essa sala não existe ou expirou. Crie outra e envie o novo link.", 404);
         const room = record.room;
+        room.settings ??= normalizeSettings();
+        let changed = false;
+        // A match drawn from an older question bank cannot continue with the current one.
+        if (room.bank !== catalog.version && room.phase !== "lobby") {
+          Object.assign(room, { phase: "finished", deadline: null, history: [], bank: catalog.version });
+          changed = true;
+        }
         const you = room.players.findIndex(player => player?.key === key);
-        let changed;
         if (you < 0) {
           if (action !== "join") throw new RoomError("Entre na sala para participar.", 403);
           const players = room.players.filter(Boolean);
@@ -268,12 +328,11 @@ export async function handleRooms(action, code, input, store, now = Date.now()) 
           if (room.phase !== "lobby") throw new RoomError("A partida já começou.", 409);
           room.players = [...players, newPlayer(playerName(input.name), key)];
           changed = true;
-        } else {
-          changed = await updatePhase(room, now, store);
-          if (!changed && perform(room, you, action, input, now)) {
-            await updatePhase(room, now, store);
-            changed = true;
-          }
+        } else if (await updatePhase(room, now, store)) {
+          changed = true;
+        } else if (perform(room, you, action, input, now)) {
+          await updatePhase(room, now, store);
+          changed = true;
         }
         if (changed && !await store.save(room, record.version)) continue;
         return { value: roomView(room, key, now, input.catalogVersion) };
@@ -292,10 +351,10 @@ export function databaseStore(db) {
       await db.prepare("DELETE FROM rooms WHERE expires_at <= ?").bind(now).run();
       await db.prepare("DELETE FROM answer_frequency WHERE day < ?").bind(dayKey(now - 30 * 86_400_000)).run();
     },
-    async frequencies(day, question) {
+    async frequencies(question) {
       const result = await db.prepare(
-        "SELECT answer, votes FROM answer_frequency WHERE day = ? AND question = ?"
-      ).bind(day, question).all();
+        "SELECT answer, SUM(votes) AS votes FROM answer_frequency WHERE question = ? GROUP BY answer"
+      ).bind(question).all();
       return Object.fromEntries(result.results.map(row => [row.answer, row.votes]));
     },
     async insert(room, expiresAt) {
@@ -333,7 +392,7 @@ async function readInput(request) {
     const { value, done } = await reader.read();
     if (done) break;
     size += value.length;
-    if (size > 1_024) {
+    if (size > 2_048) {
       await reader.cancel();
       throw new RangeError("Request body too large");
     }
@@ -344,7 +403,7 @@ async function readInput(request) {
 
 export async function roomRequest(request, store) {
   const path = new URL(request.url).pathname;
-  const match = /^\/api\/salas\/([A-Z2-9]{8})\/(join|state|start|answer|ready)$/.exec(path);
+  const match = /^\/api\/salas\/([A-Z2-9]{8})\/(join|state|start|answer|ready|configure)$/.exec(path);
   if (request.method !== "POST" || (!match && path !== "/api/salas")) {
     return json({ error: "Endereço inválido." }, 404);
   }

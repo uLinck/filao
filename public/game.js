@@ -1,13 +1,20 @@
 import { layerName, setMineDepths } from "./mine.js";
-import { categories, version } from "./catalog.js";
+import * as catalog from "./catalog.js";
 
+const { categories, version } = catalog;
 const $ = selector => document.querySelector(selector);
 const game = $(".game");
 const panel = $("#panel-body");
+const hud = $("#round-hud");
+const reward = $("#round-reward");
+const tags = $("#miner-tags");
 const miners = $(".miners");
 const minerTemplate = $("#miner-template");
+const inPanel = selector => panel.querySelector(selector);
+const inHud = selector => hud.querySelector(selector);
 const home = panel.innerHTML;
 const storagePrefix = "filao.room.";
+const settingsKey = "filao.settings";
 const validCode = /^[A-Z2-9]{8}$/;
 const storage = {
   get(key) {
@@ -17,8 +24,31 @@ const storage = {
     try { sessionStorage.setItem(key, value); } catch { /* The match can still run in this tab. */ }
   }
 };
-const hud = $("#round-hud");
-const reward = $("#round-reward");
+const preferences = {
+  get() {
+    try { return JSON.parse(localStorage.getItem(settingsKey)); } catch { return null; }
+  },
+  set(rules) {
+    try { localStorage.setItem(settingsKey, JSON.stringify(rules)); } catch { /* The rules still apply to this match. */ }
+  }
+};
+const themeOrder = ["Criaturas", "Comidas", "Blocos", "Itens", "Biomas", "Encantamentos"];
+const themeRank = theme => themeOrder.includes(theme) ? themeOrder.indexOf(theme) : themeOrder.length;
+const themes = Object.keys(categories).sort((a, b) => themeRank(a) - themeRank(b));
+const choices = {
+  rounds: [3, 5, 7, 10, 12, 15],
+  seconds: [15, 20, 30, 45, 60, 90, 120],
+  level: ["facil", "misto", "dificil"],
+  reveal: [10, 20, 30, 60]
+};
+const levels = {
+  facil: { name: "Fácil", chip: "Perguntas fáceis", note: "Perguntas amplas, com muitas respostas certas." },
+  misto: { name: "Misto", chip: "Dificuldade mista", note: "Alterna perguntas amplas e situações específicas." },
+  dificil: { name: "Difícil", chip: "Perguntas difíceis", note: "Situações específicas, com poucas respostas certas." }
+};
+// Também são as regras fixas do modo "Do dia".
+const defaults = Object.freeze({ rounds: 7, seconds: 30, level: "facil", categories: themes, hints: true, split: true, reveal: 30 });
+const listFormat = new Intl.ListFormat("pt-BR");
 const params = new URL(location.href).searchParams;
 const inviteCode = params.get("sala")?.toUpperCase() ?? "";
 const resumeCode = params.get("partida")?.toUpperCase() ?? inviteCode;
@@ -42,16 +72,23 @@ let activeIndex = -1;
 let softFailures = 0;
 let roomEnded = false;
 let challengeGoal = null;
+let homeState = null;
+let queuedRules = null;
+let sentAnswer = null;
 
 function validGoal(value) {
   if (!/^\d{1,3}$/.test(value ?? "")) return null;
   const blocks = Number(value);
-  return blocks <= 175 ? blocks : null;
+  return blocks <= 375 ? blocks : null;
 }
 
 function playerKey() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)),
     byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function setText(element, text) {
+  if (element.textContent !== text) element.textContent = text;
 }
 
 function error(message = "") {
@@ -64,6 +101,192 @@ function urlFor(code, field = "sala") {
   const url = new URL("/", location.href);
   if (code) url.searchParams.set(field, code);
   return url;
+}
+
+function cleanRules(input) {
+  const source = input && typeof input === "object" ? input : {};
+  const pick = name => choices[name].includes(source[name]) ? source[name] : defaults[name];
+  const flag = name => typeof source[name] === "boolean" ? source[name] : defaults[name];
+  const picked = Array.isArray(source.categories) ? themes.filter(theme => source.categories.includes(theme)) : [];
+  return {
+    rounds: pick("rounds"),
+    seconds: pick("seconds"),
+    level: pick("level"),
+    categories: picked.length ? picked : [...themes],
+    hints: flag("hints"),
+    split: flag("split"),
+    reveal: pick("reveal")
+  };
+}
+
+function rulesOf(data) {
+  // Servidores antigos não mandam as regras: valem 7 rodadas de 15 s.
+  return data.settings ?? { ...defaults, seconds: 15 };
+}
+
+// Formato do parâmetro "regras": rodadas.segundos.nivel.temas.sugestoes (ex.: 7.30.facil.Criaturas-Blocos.1).
+function encodeRules(rules) {
+  const topics = rules.categories.length === themes.length ? "todos" : rules.categories.join("-");
+  return [rules.rounds, rules.seconds, rules.level, topics, rules.hints ? 1 : 0].join(".");
+}
+
+function decodeRules(text) {
+  const [rounds, seconds, level, topics = "todos", hints = "1"] = String(text ?? "").split(".");
+  return cleanRules({
+    rounds: Number(rounds),
+    seconds: Number(seconds),
+    level,
+    categories: topics === "todos" ? themes : topics.split("-"),
+    hints: hints !== "0"
+  });
+}
+
+function themeCount(theme, level) {
+  const counts = catalog.pool?.[theme];
+  if (!counts) return null;
+  return level === "misto" ? (counts.facil ?? 0) + (counts.dificil ?? 0) : counts[level] ?? 0;
+}
+
+function questionCount(rules) {
+  if (!catalog.pool) return null;
+  return rules.categories.reduce((total, theme) => total + (themeCount(theme, rules.level) ?? 0), 0);
+}
+
+function plannedRounds(rules) {
+  const available = questionCount(rules);
+  return available === null ? rules.rounds : Math.min(rules.rounds, available);
+}
+
+function ruleItems(rules, { duel = false, rounds = rules.rounds, compact = false } = {}) {
+  const chosen = themes.filter(theme => rules.categories.includes(theme));
+  const topics = chosen.length === themes.length ? "Todos os temas"
+    : compact && chosen.length > 2 ? `${chosen.length} temas` : listFormat.format(chosen);
+  const items = [
+    `${rounds} ${rounds === 1 ? "rodada" : "rodadas"}`,
+    compact ? `${rules.seconds} s` : `${rules.seconds} s por resposta`,
+    compact ? levels[rules.level]?.name : levels[rules.level]?.chip,
+    topics
+  ];
+  if (!compact || !rules.hints) items.push(rules.hints ? "Com sugestões" : "Sem sugestões");
+  if (duel && (!compact || !rules.split)) items.push(rules.split ? "Repetidas dividem os blocos" : "Repetidas valem inteiro");
+  if (duel && !compact) items.push(`${rules.reveal} s para ver as respostas`);
+  return items.filter(Boolean);
+}
+
+function fillChips(list, items) {
+  const text = items.join("\n");
+  if (list.dataset.text === text) return;
+  list.dataset.text = text;
+  const tag = list.tagName === "UL" ? "li" : "span";
+  list.replaceChildren(...items.map(item => Object.assign(document.createElement(tag), { textContent: item })));
+}
+
+function setFooter(rules, rounds) {
+  const parts = [`${rounds} ${rounds === 1 ? "rodada" : "rodadas"}`, `${rules.seconds} s por resposta`, levels[rules.level]?.chip];
+  setText($("#footer-rules"), parts.filter(Boolean).join(" · "));
+}
+
+function rulesEditor(initial, { duel = false, onChange } = {}) {
+  const editor = $("#rules-template").content.firstElementChild.cloneNode(true);
+  for (const group of editor.querySelectorAll("[data-choice]")) {
+    const name = group.dataset.choice;
+    group.append(...choices[name].map(value => {
+      const label = document.createElement("label");
+      label.className = "segment";
+      const input = Object.assign(document.createElement("input"), { type: "radio", name, value: String(value) });
+      const text = document.createElement("span");
+      text.textContent = name === "level" ? levels[value].name : value;
+      label.append(input, text);
+      return label;
+    }));
+  }
+  editor.querySelector("[data-themes]").append(...themes.map(theme => {
+    const label = document.createElement("label");
+    label.className = "theme";
+    const input = Object.assign(document.createElement("input"), { type: "checkbox", name: "categories", value: theme });
+    const check = document.createElement("span");
+    check.className = "check";
+    check.setAttribute("aria-hidden", "true");
+    const text = document.createElement("span");
+    text.className = "theme-text";
+    const name = document.createElement("span");
+    name.textContent = theme;
+    const count = document.createElement("small");
+    count.dataset.count = theme;
+    text.append(name, count);
+    label.append(input, check, text);
+    return label;
+  }));
+  writeRules(editor, initial);
+  setEditorDuel(editor, duel);
+  editor.addEventListener("change", event => {
+    let note = "";
+    if (event.target.name === "categories" && !editor.querySelector('[name="categories"]:checked')) {
+      event.target.checked = true;
+      note = "Deixe pelo menos um tema marcado.";
+    }
+    const rules = readRules(editor);
+    preferences.set(rules);
+    delete editor.dataset.rounds;
+    describeRules(editor, rules, note);
+    if (!note) onChange?.(rules);
+  });
+  return editor;
+}
+
+function setEditorDuel(editor, duel) {
+  editor.dataset.duel = String(duel);
+  for (const element of editor.querySelectorAll("[data-duel]")) element.hidden = !duel;
+  describeRules(editor);
+}
+
+function readRules(editor) {
+  const value = name => editor.querySelector(`[name="${name}"]:checked`)?.value;
+  return cleanRules({
+    rounds: Number(value("rounds")),
+    seconds: Number(value("seconds")),
+    level: value("level"),
+    reveal: Number(value("reveal")),
+    categories: Array.from(editor.querySelectorAll('[name="categories"]:checked'), input => input.value),
+    hints: editor.querySelector('[name="hints"]').checked,
+    split: editor.querySelector('[name="split"]').checked
+  });
+}
+
+function writeRules(editor, rules) {
+  for (const input of editor.querySelectorAll("input")) {
+    input.checked = input.type === "radio" ? input.value === String(rules[input.name])
+      : input.name === "categories" ? rules.categories.includes(input.value) : Boolean(rules[input.name]);
+  }
+}
+
+function describeRules(editor, rules = readRules(editor), note = "") {
+  const available = questionCount(rules);
+  // Na sala, o servidor informa quantas rodadas valem de fato.
+  const rounds = editor.dataset.rounds ? Number(editor.dataset.rounds) : plannedRounds(rules);
+  fillChips(editor.querySelector("[data-chips]"), ruleItems(rules, { duel: editor.dataset.duel === "true", rounds, compact: true }));
+  setText(editor.querySelector("[data-level-note]"), levels[rules.level]?.note ?? "");
+  for (const count of editor.querySelectorAll("[data-count]")) {
+    const total = themeCount(count.dataset.count, rules.level);
+    count.hidden = total === null;
+    if (total !== null) setText(count, `${total} ${total === 1 ? "pergunta" : "perguntas"}`);
+  }
+  const warning = editor.querySelector("[data-warning]");
+  setText(warning, note || (available === 0
+    ? "Não há perguntas com esses temas nessa dificuldade. Marque outros temas ou mude a dificuldade."
+    : rounds < rules.rounds ? `Só há ${rounds} perguntas com essas regras. A partida terá ${rounds} rodadas.` : ""));
+  warning.hidden = !warning.textContent;
+}
+
+function fixedRules() {
+  return $("#fixed-rules-template").content.firstElementChild.cloneNode(true);
+}
+
+function showFixedRules(box, rules, options, note = "") {
+  fillChips(box.querySelector("[data-chips]"), ruleItems(rules, options));
+  const text = box.querySelector("[data-note]");
+  setText(text, note);
+  text.hidden = !note;
 }
 
 async function request(action, code, token, details = {}) {
@@ -92,7 +315,15 @@ function applyView(data) {
   render();
 }
 
-function showHome(code = "", nickname = "", challenge = "", goal = null) {
+function clearOverlays() {
+  hud.hidden = true;
+  hud.replaceChildren();
+  reward.hidden = true;
+  tags.hidden = true;
+  tags.replaceChildren();
+}
+
+function showHome({ code = "", nickname = "", challenge = "", goal = null, rules: challengeRules = defaults, mode: preferred = "daily", open = false } = {}) {
   generation++;
   pending = false;
   view = null;
@@ -100,49 +331,72 @@ function showHome(code = "", nickname = "", challenge = "", goal = null) {
   key = null;
   roomEnded = false;
   challengeGoal = null;
+  queuedRules = null;
   rendered = "";
   softFailures = 0;
   game.dataset.phase = "home";
-  hud.hidden = true;
-  hud.replaceChildren();
-  reward.hidden = true;
+  clearOverlays();
   $("#connection").hidden = true;
   $("#leave").hidden = true;
   panel.innerHTML = home;
   error();
 
-  const form = $("#entrance");
-  const field = $("#room-code");
-  const toggle = $("#toggle-join");
-  const submit = $("#enter");
-  const nameField = $("#nickname");
-  const modes = Array.from(document.querySelectorAll("[data-mode]"));
+  const form = inPanel("#entrance");
+  const field = inPanel("#room-code");
+  const toggle = inPanel("#toggle-join");
+  const submit = inPanel("#enter");
+  const nameField = inPanel("#nickname");
+  const modes = Array.from(panel.querySelectorAll("[data-mode]"));
+  const editor = rulesEditor(cleanRules(preferences.get()), { onChange: describeHome });
+  const fixed = fixedRules();
+  inPanel("#rules-slot").append(editor, fixed);
+  editor.querySelector("details").open = open;
   nameField.value = nickname;
   let joining = Boolean(code);
-  let mode = joining ? "duel" : challenge ? "challenge" : "daily";
+  let mode = joining ? "duel" : challenge ? "challenge" : preferred;
   field.value = validCode.test(code) ? code : "";
+
+  const editable = () => mode === "random" || (mode === "duel" && !joining);
+  const currentRules = () => editable() ? readRules(editor) : mode === "challenge" ? challengeRules : defaults;
+
+  function describeHome() {
+    const rules = currentRules();
+    homeState = { rules, rounds: plannedRounds(rules), duel: mode === "duel" };
+    setFooter(rules, homeState.rounds);
+  }
 
   function setJoinMode() {
     const duel = mode === "duel";
     game.dataset.play = duel ? "duel" : "solo";
     for (const button of modes) button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
-    $("#name-input").hidden = !duel;
+    inPanel("#name-input").hidden = !duel;
     nameField.disabled = !duel;
-    $("#room-input").hidden = !duel || !joining;
+    inPanel("#room-input").hidden = !duel || !joining;
     field.disabled = !duel || !joining;
     field.required = duel && joining;
     toggle.hidden = !duel;
-    submit.textContent = duel ? (joining ? "Entrar na sala" : "Criar sala") : "Iniciar escavação";
+    submit.textContent = duel ? (joining ? "Entrar na sala" : "Criar sala")
+      : mode === "challenge" ? "Aceitar desafio" : "Iniciar escavação";
     toggle.textContent = joining ? "Quero criar uma sala" : "Tenho um código de convite";
     const headings = {
-      daily: ["Escavação do dia", `Edição de ${dayDisplay.format()}. As mesmas sete perguntas para todo mundo.`],
-      random: ["Escavação livre", "Sete perguntas sorteadas para uma nova corrida até o fundo da mina."],
+      daily: ["Escavação do dia", `Edição de ${dayDisplay.format()}. As mesmas perguntas e regras para todo mundo.`],
+      random: ["Escavação livre", "Perguntas sorteadas com as regras que você escolher. Quanto menos óbvia a resposta, mais blocos você cava."],
       duel: ["Duelo na mina", "Monte uma sala para 2 a 4 pessoas e respondam às mesmas perguntas ao vivo."],
       challenge: ["Desafio recebido", goal === null
-        ? "Jogue as mesmas sete perguntas que seu amigo compartilhou."
-        : `Seu amigo cavou ${goal} blocos. Jogue as mesmas perguntas para tentar superar a marca.`]
+        ? "Jogue as mesmas perguntas, com as mesmas regras, que seu amigo compartilhou."
+        : `Seu amigo cavou ${goal} ${goal === 1 ? "bloco" : "blocos"}. Jogue as mesmas perguntas, com as mesmas regras, para tentar superar a marca.`]
     };
-    [$("#mode-heading").textContent, $("#mode-description").textContent] = headings[mode];
+    [inPanel("#mode-heading").textContent, inPanel("#mode-description").textContent] = headings[mode];
+    editor.hidden = !editable();
+    setEditorDuel(editor, duel);
+    fixed.hidden = editable() || joining;
+    if (!fixed.hidden) {
+      const rules = currentRules();
+      showFixedRules(fixed, rules, { rounds: plannedRounds(rules) }, mode === "daily"
+        ? "Regras fixas: todo mundo joga a mesma partida."
+        : "As mesmas regras de quem enviou o desafio.");
+    }
+    describeHome();
     renderDepths();
   }
 
@@ -175,6 +429,12 @@ function showHome(code = "", nickname = "", challenge = "", goal = null) {
       nameField.focus();
       return;
     }
+    const rules = currentRules();
+    if (!joining && questionCount(rules) === 0) {
+      error("Não há perguntas com essas regras. Marque outros temas ou mude a dificuldade.");
+      editor.querySelector("details").open = true;
+      return;
+    }
     error();
     pending = true;
     submit.disabled = true;
@@ -182,8 +442,9 @@ function showHome(code = "", nickname = "", challenge = "", goal = null) {
     const ticket = generation;
     const token = joining ? storage.get(storagePrefix + code) ?? playerKey() : playerKey();
     if (joining) storage.set(storagePrefix + code, token);
+    const details = joining ? { name } : { name, mode, challenge, settings: mode === "daily" ? undefined : rules };
     try {
-      const data = await request(joining ? "join" : "create", code, token, { name, mode, challenge });
+      const data = await request(joining ? "join" : "create", code, token, details);
       if (ticket === generation) connect(data, token, mode === "challenge" ? goal : null);
     } catch (failure) {
       if (ticket === generation) error(failure.status ? failure.message : "Não foi possível conectar. Tente novamente.");
@@ -228,11 +489,24 @@ async function act(action, details = {}) {
       pending = false;
       syncControls();
       if (view && view.phase === "question") {
-        const search = $("#search");
+        const search = inPanel("#search");
         if (search && !search.disabled && document.activeElement === document.body) search.focus();
       }
     }
   }
+}
+
+function queueConfigure(rules) {
+  queuedRules = rules;
+  flushConfigure();
+}
+
+async function flushConfigure() {
+  if (!queuedRules || pending || !view) return;
+  const settings = queuedRules;
+  queuedRules = null;
+  await act("configure", { settings });
+  flushConfigure();
 }
 
 async function poll() {
@@ -271,22 +545,27 @@ function renderDepths() {
     miners.dataset.seats = count;
     miners.style.setProperty("--seats", count);
   }
+  const asking = !solo && view?.phase === "question";
   const depths = Array.from(miners.children, (card, index) => {
     const player = view?.players[index];
     const name = solo ? "Você" : player?.name ?? "Vaga livre";
     const label = card.querySelector(".player-name");
-    label.textContent = name;
+    setText(label, name);
     label.title = name;
     card.querySelector(".miner-self").hidden = solo || !player || view.you !== index;
     const depth = player?.depth ?? 0;
-    card.querySelector("strong").textContent = depth;
-    card.querySelector(".altitude").textContent = `Y ${64 - depth}`;
+    setText(card.querySelector("strong"), String(depth));
+    const altitude = card.querySelector(".altitude");
+    const state = asking && player ? (view.answered[index] ? "answered" : "waiting") : "";
+    setText(altitude, state === "answered" ? "Respondeu" : state ? "Pensando…" : `Y ${64 - depth}`);
+    altitude.dataset.state = state;
     return depth;
   });
-  $("#layer").textContent = layerName(Math.max(...depths));
+  setText($("#layer"), layerName(Math.max(...depths)));
   setMineDepths(depths, {
     solo,
     guides: view?.phase === "question",
+    tags: !solo && view?.phase === "reveal",
     player: view?.you ?? 0
   });
 }
@@ -297,21 +576,18 @@ function render() {
   $("#leave").hidden = false;
   const screen = `${view.phase}/${view.round}`;
   if (rendered !== screen) {
-    const previous = rendered;
     rendered = screen;
     error();
-    hud.hidden = true;
-    hud.replaceChildren();
-    reward.hidden = true;
+    clearOverlays();
     if (view.phase === "lobby") renderLobby();
     if (view.phase === "question" || view.phase === "reveal") renderRound();
     if (view.phase === "finished") renderFinish();
-    if (view.phase !== "lobby" || !previous) {
-      const target = view.phase === "question" && matchMedia("(pointer: fine)").matches
-        ? $("#search") : view.phase === "reveal" ? $("#continue") : $("[data-heading]");
-      target?.focus({ preventScroll: true });
-    }
+    const target = view.phase === "question"
+      ? matchMedia("(pointer: fine)").matches ? inPanel("#search") : inHud("[data-heading]")
+      : view.phase === "reveal" ? inPanel("#continue") : inPanel("[data-heading]");
+    target?.focus({ preventScroll: true });
   }
+  setFooter(rulesOf(view), view.rounds);
   renderDepths();
   syncControls();
   updateTimer();
@@ -323,14 +599,15 @@ function template(id) {
 
 function renderLobby() {
   template("lobby");
-  $("[data-code]").textContent = view.code;
-  $("[data-description]").textContent = view.you === 0
-    ? `Envie o mesmo link para até ${view.capacity - 1} amigos. Comece quando pelo menos duas pessoas estiverem na sala.`
-    : "A partida começa quando quem criou a sala der o sinal.";
-  const invite = $("#invite-url");
+  const host = view.you === 0;
+  inPanel("[data-code]").textContent = view.code;
+  inPanel("[data-description]").textContent = host
+    ? `Envie o link para até ${view.capacity - 1} amigos e ajuste as regras. Comece quando pelo menos duas pessoas estiverem na sala.`
+    : "Quem criou a sala ajusta as regras e dá o sinal de início.";
+  const invite = inPanel("#invite-url");
   invite.value = urlFor(view.code).href;
-  $("#copy-link").addEventListener("click", async () => {
-    const status = $("#copy-status");
+  inPanel("#copy-link").addEventListener("click", async () => {
+    const status = inPanel("#copy-status");
     try {
       await navigator.clipboard.writeText(invite.value);
       status.textContent = "Link copiado!";
@@ -341,19 +618,29 @@ function renderLobby() {
     }
   });
   invite.addEventListener("focus", () => invite.select());
-  $("#start").addEventListener("click", () => act("start"));
+  if (host) {
+    const editor = rulesEditor(rulesOf(view), { duel: true, onChange: queueConfigure });
+    editor.querySelector("details").open = true;
+    inPanel("#lobby-rules").append(editor);
+  } else {
+    inPanel("#lobby-rules").append(fixedRules());
+  }
+  inPanel("#start").addEventListener("click", () => act("start"));
 }
 
 function normalized(value) {
-  return value.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("pt-BR").trim();
+  return value.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("pt-BR").replace(/\s+/g, " ").trim();
+}
+
+function optionsFor() {
+  return view.question.options ?? categories[view.question.category] ?? [];
 }
 
 function rebuildOptions() {
-  const input = $("#search");
+  const input = inPanel("#search");
   const search = normalized(input.value);
-  const terms = search.split(/\s+/).filter(Boolean);
-  const options = view.question.options ?? categories[view.question.category];
-  const found = search ? options.filter(option => {
+  const terms = search.split(" ").filter(Boolean);
+  const found = search ? optionsFor().filter(option => {
     const name = normalized(option);
     return terms.every(term => name.includes(term));
   }) : [];
@@ -364,7 +651,7 @@ function rebuildOptions() {
   };
   matches = found.sort((a, b) => relevance(a) - relevance(b)).slice(0, 32);
   activeIndex = -1;
-  const list = $("#suggestions");
+  const list = inPanel("#suggestions");
   list.replaceChildren();
   list.hidden = matches.length === 0;
   matches.forEach((name, index) => {
@@ -380,88 +667,106 @@ function rebuildOptions() {
     option.addEventListener("click", () => selectOption(name));
     list.append(option);
   });
-  const hint = $("#search-status");
-  if (search && !matches.length) hint.textContent = "Nenhuma opção com esse texto.";
-  else if (found.length > matches.length) hint.textContent = `${found.length} opções. Continue digitando para refinar.`;
-  else hint.textContent = "";
-  hint.hidden = !hint.textContent;
+  if (search && !matches.length) searchStatus("Nenhuma opção com esse texto.");
+  else if (found.length > matches.length) searchStatus(`${found.length} opções. Continue digitando para refinar.`);
+  else searchStatus();
   input.removeAttribute("aria-activedescendant");
   input.setAttribute("aria-expanded", String(matches.length > 0));
   list.scrollTop = 0;
 }
 
+function searchStatus(message = "", problem = false) {
+  const status = inPanel("#search-status");
+  setText(status, message);
+  status.hidden = !message;
+  status.classList.toggle("problem", problem);
+}
+
 function selectOption(name) {
   if (pending || roomEnded || view.answered[view.you]) return;
   selected = name;
-  $("#search").value = name;
+  inPanel("#search").value = name;
   dismissSuggestions();
   syncControls();
 }
 
 function dismissSuggestions() {
   activeIndex = -1;
-  $("#suggestions").hidden = true;
-  $("#search-status").hidden = true;
-  $("#search").setAttribute("aria-expanded", "false");
-  $("#search").removeAttribute("aria-activedescendant");
+  const input = inPanel("#search");
+  inPanel("#suggestions").hidden = true;
+  inPanel("#search-status").hidden = true;
+  input.setAttribute("aria-expanded", "false");
+  input.removeAttribute("aria-activedescendant");
 }
 
-function setupAnswer() {
+function setupAnswer(hints) {
   selected = "";
-  const input = $("#search");
-  rebuildOptions();
+  matches = [];
+  activeIndex = -1;
+  const input = inPanel("#search");
+  input.setAttribute("aria-describedby", "search-status");
+  if (hints) {
+    input.placeholder = "Digite para buscar…";
+    input.setAttribute("role", "combobox");
+    input.setAttribute("aria-autocomplete", "list");
+    input.setAttribute("aria-controls", "suggestions");
+    input.setAttribute("aria-expanded", "false");
+    rebuildOptions();
+  } else {
+    input.placeholder = "Digite o nome exato…";
+  }
   input.addEventListener("input", () => {
     selected = "";
-    rebuildOptions();
+    if (hints) rebuildOptions();
+    else searchStatus();
     syncControls();
   });
   input.addEventListener("keydown", event => {
-    if (event.key === "Escape" && !$("#suggestions").hidden) {
+    const list = inPanel("#suggestions");
+    if (event.key === "Escape" && !list.hidden) {
       event.preventDefault();
       dismissSuggestions();
       syncControls();
       return;
     }
-    if (!["ArrowDown", "ArrowUp"].includes(event.key) || !matches.length || $("#suggestions").hidden) return;
+    if (!["ArrowDown", "ArrowUp"].includes(event.key) || !matches.length || list.hidden) return;
     event.preventDefault();
     input.removeAttribute("aria-activedescendant");
-    $(".suggestion.active")?.classList.remove("active");
+    list.querySelector(".suggestion.active")?.classList.remove("active");
     activeIndex = event.key === "ArrowDown"
       ? Math.min(matches.length - 1, activeIndex + 1)
       : activeIndex <= 0 ? matches.length - 1 : activeIndex - 1;
-    const option = $(`#option-${activeIndex}`);
+    const option = list.querySelector(`#option-${activeIndex}`);
     option.classList.add("active");
     input.setAttribute("aria-activedescendant", option.id);
     option.scrollIntoView({ block: "nearest" });
     syncControls();
   });
-  $("#answer-form").addEventListener("submit", event => {
+  inPanel("#answer-form").addEventListener("submit", event => {
     event.preventDefault();
     const name = answerChoice();
-    if (name) act("answer", { answer: name });
+    if (name) {
+      sentAnswer = { room, round: view.round, name };
+      act("answer", { answer: name });
+    } else if (!hints && normalized(input.value)) {
+      searchStatus("Esse nome não está no jogo. Confira a grafia.", true);
+    }
   });
 }
 
 function answerChoice() {
-  const search = normalized($("#search").value);
+  const input = inPanel("#search");
+  if (!input) return "";
+  const search = normalized(input.value);
+  if (!rulesOf(view).hints) return search ? optionsFor().find(option => normalized(option) === search) ?? "" : "";
   return matches[activeIndex] || selected || matches.find(option => normalized(option) === search)
     || (search && matches.length === 1 ? matches[0] : "");
 }
 
-function outcomeElement(index, detail, blocks) {
-  const row = document.createElement("div");
-  row.className = "outcome";
-  row.dataset.seat = index;
-  const label = document.createElement("div");
-  const name = document.createElement("strong");
-  name.textContent = view.players[index].name + (view.mode === "duel" && view.you === index ? " (você)" : "");
-  const description = document.createElement("small");
-  description.textContent = detail;
-  label.append(name, description);
-  const score = document.createElement("b");
-  score.textContent = blocks;
-  row.append(label, score);
-  return row;
+function playerLabel(seat) {
+  if (view.mode !== "duel") return "Sua resposta";
+  const name = view.players[seat]?.name ?? `Jogador ${seat + 1}`;
+  return seat === view.you ? `${name} (você)` : name;
 }
 
 function rarityName(blocks) {
@@ -470,6 +775,63 @@ function rarityName(blocks) {
   if (blocks >= 12) return "Rara";
   if (blocks >= 8) return "Incomum";
   return "Comum";
+}
+
+function rarityOf(result) {
+  if (result.kind === "duplicate") return "Repetida";
+  return result.blocks ? rarityName(result.blocks) : "Sem blocos";
+}
+
+function resultNote(result, rules) {
+  const share = result.percent == null ? "" : `${result.percent}% dos jogadores deram essa resposta.`;
+  if (result.kind === "timeout") return "O tempo acabou antes da resposta.";
+  if (result.kind === "wrong") return "Essa resposta não atende à pergunta.";
+  if (result.kind === "duplicate") {
+    return [rules.split ? "Repetida na sala: os blocos foram divididos." : "Repetida na sala.", share].filter(Boolean).join(" ");
+  }
+  return share;
+}
+
+function blocksText(blocks) {
+  const text = document.createElement("b");
+  text.append(`+${blocks}`);
+  const unit = document.createElement("span");
+  unit.className = "sr-only";
+  unit.textContent = blocks === 1 ? " bloco" : " blocos";
+  text.append(unit);
+  return text;
+}
+
+function outcomeItem(seat, result, rules) {
+  const item = document.createElement("li");
+  item.className = "outcome";
+  item.dataset.seat = seat;
+  item.dataset.kind = result.kind;
+  const main = document.createElement("div");
+  const who = document.createElement("span");
+  who.className = "outcome-who";
+  const marker = document.createElement("i");
+  marker.setAttribute("aria-hidden", "true");
+  who.append(marker, playerLabel(seat));
+  const answer = document.createElement("strong");
+  answer.className = "outcome-answer";
+  answer.textContent = result.kind === "timeout" ? "Sem resposta" : result.name;
+  main.append(who, answer);
+  const note = resultNote(result, rules);
+  if (note) {
+    const meta = document.createElement("span");
+    meta.className = "outcome-meta";
+    meta.textContent = note;
+    main.append(meta);
+  }
+  const score = document.createElement("div");
+  score.className = "outcome-score";
+  const rarity = document.createElement("small");
+  rarity.textContent = rarityOf(result);
+  rarity.dataset.rarity = normalized(rarity.textContent);
+  score.append(blocksText(result.blocks), rarity);
+  item.append(main, score);
+  return item;
 }
 
 function showReward(result) {
@@ -483,28 +845,50 @@ function showReward(result) {
   reward.replaceChildren(headline, rarity);
 }
 
+function renderTags() {
+  tags.style.setProperty("--seats", view.results.length);
+  tags.replaceChildren(...view.results.map((result, seat) => {
+    const tag = document.createElement("div");
+    tag.className = "miner-tag";
+    tag.dataset.seat = seat;
+    tag.dataset.kind = result.kind;
+    if (seat === view.you) tag.dataset.self = "";
+    tag.style.setProperty("--x", `var(--miner-${seat}-x)`);
+    tag.style.setProperty("--y", `var(--miner-${seat}-y)`);
+    const blocks = document.createElement("b");
+    blocks.textContent = `+${result.blocks}`;
+    const answer = document.createElement("span");
+    answer.textContent = result.kind === "timeout" ? "Sem resposta" : result.name;
+    tag.append(blocks, answer);
+    return tag;
+  }));
+  tags.hidden = false;
+}
+
 function renderInsights() {
+  const box = inPanel("#insights");
+  const note = inPanel("#examples");
   if (!view.insights) {
-    $("#insights").hidden = true;
-    $("#examples").textContent = `Respostas menos óbvias: ${view.rareExamples.join(" e ")}.`;
+    box.hidden = true;
+    note.hidden = true;
     return;
   }
   const { common, rare, estimated, sampled } = view.insights;
   const visibleAnswers = new Set([...common, ...rare].map(entry => entry.name));
   const frequent = common.slice(0, Math.ceil(visibleAnswers.size / 2));
   const lessFrequent = rare.filter(entry => !frequent.some(known => known.name === entry.name));
-  $("#common-heading").textContent = estimated ? "Mais óbvias" : "Mais escolhidas";
-  $("#rare-heading").textContent = estimated ? "Menos óbvias" : "Pouco lembradas";
+  inPanel("#common-heading").textContent = estimated ? "Mais óbvias" : "Mais escolhidas";
+  inPanel("#rare-heading").textContent = estimated ? "Menos óbvias" : "Pouco lembradas";
   for (const [selector, entries] of [["#common-answers", frequent], ["#rare-answers", lessFrequent]]) {
-    const list = $(selector);
+    const list = inPanel(selector);
     list.parentElement.hidden = !entries.length;
     for (const entry of entries) {
       const item = document.createElement("li");
-      item.textContent = entry.percent === undefined ? entry.name : `${entry.name} · ${entry.percent}%`;
+      item.textContent = entry.percent == null ? entry.name : `${entry.name} · ${entry.percent}%`;
       list.append(item);
     }
   }
-  $("#examples").textContent = estimated ? "Raridade estimada enquanto há poucas respostas."
+  note.textContent = estimated ? "Raridade estimada enquanto há poucas respostas."
     : `Raridade calculada com ${sampled} respostas válidas do dia.`;
 }
 
@@ -512,81 +896,138 @@ function renderRound() {
   template("round");
   hud.replaceChildren($("#hud-template").content.cloneNode(true));
   hud.hidden = false;
-  $("[data-round]").textContent = `Rodada ${view.round + 1} de ${view.rounds}`;
-  $("[data-category]").textContent = view.question.category;
-  $("[data-heading]").textContent = view.question.prompt;
+  const rules = rulesOf(view);
+  inHud("[data-round]").textContent = `Rodada ${view.round + 1} de ${view.rounds}`;
+  inHud("[data-category]").textContent = [view.question.category, levels[view.question.level]?.name].filter(Boolean).join(" · ");
+  inHud("[data-heading]").textContent = view.question.prompt;
+  inHud("#time-bar").max = rules.seconds;
   if (view.phase === "question") {
-    setupAnswer();
+    setupAnswer(rules.hints);
     return;
   }
-  $("#answer-form").hidden = true;
-  $("#reveal").hidden = false;
-  showReward(view.results[view.you]);
-  for (const [index, result] of view.results.entries()) {
-    let detail = result.name;
-    if (result.kind === "timeout") detail = "Tempo esgotado";
-    if (result.kind === "wrong") detail += " · não atende à pergunta";
-    if (result.kind === "duplicate") detail += " · resposta repetida";
-    $("#outcomes").append(outcomeElement(index, detail, `+${result.blocks}`));
-  }
+  inPanel("#answer-form").hidden = true;
+  inPanel("#reveal").hidden = false;
+  if (view.mode === "duel") renderTags();
+  else showReward(view.results[view.you]);
+  inPanel("#reveal .section-title").hidden = view.mode !== "duel";
+  inPanel("#outcomes").append(...view.results.map((result, seat) => outcomeItem(seat, result, rules)));
   renderInsights();
-  $("#continue").addEventListener("click", () => act("ready"));
+  inPanel("#continue").addEventListener("click", () => act("ready"));
+}
+
+function rankingItem(seat, depth, place) {
+  const row = document.createElement("li");
+  row.className = "ranking-row";
+  row.dataset.seat = seat;
+  if (place) {
+    const position = document.createElement("span");
+    position.className = "outcome-place";
+    position.textContent = `${place}º`;
+    row.append(position);
+  }
+  const label = document.createElement("div");
+  const name = document.createElement("strong");
+  name.textContent = view.mode === "duel" ? playerLabel(seat) : "Você";
+  const layer = document.createElement("small");
+  layer.textContent = `Y ${64 - depth} · ${layerName(depth)}`;
+  label.append(name, layer);
+  const score = document.createElement("b");
+  score.textContent = `${depth} ${depth === 1 ? "bloco" : "blocos"}`;
+  row.append(label, score);
+  return row;
+}
+
+function renderHistory(duel) {
+  const rounds = view.history.filter(entry => Array.isArray(entry?.results));
+  inPanel("#history-section").hidden = !rounds.length;
+  const list = inPanel("#history");
+  for (const [index, entry] of rounds.entries()) {
+    const item = document.createElement("li");
+    item.className = "history-round";
+    const meta = document.createElement("p");
+    meta.className = "history-meta";
+    meta.textContent = `Rodada ${index + 1} · ${entry.category}`;
+    const prompt = document.createElement("p");
+    prompt.className = "history-prompt";
+    prompt.textContent = entry.prompt;
+    const answers = document.createElement("ul");
+    answers.className = "history-answers";
+    const seats = duel ? entry.results.map((_, seat) => seat) : [Math.max(0, view.you)];
+    for (const seat of seats) {
+      const result = entry.results[seat];
+      if (!result) continue;
+      const row = document.createElement("li");
+      row.dataset.seat = seat;
+      row.dataset.kind = result.kind;
+      row.style.setProperty("--fill", `${Math.min(100, result.blocks * 4)}%`);
+      if (duel) {
+        const who = document.createElement("span");
+        who.className = "history-player";
+        who.textContent = view.players[seat]?.name ?? `Jogador ${seat + 1}`;
+        row.append(who);
+      }
+      const answer = document.createElement("span");
+      answer.className = "history-answer";
+      answer.textContent = result.kind === "timeout" ? "Sem resposta" : result.name;
+      row.append(answer, blocksText(result.blocks));
+      answers.append(row);
+    }
+    item.append(meta, prompt, answers);
+    list.append(item);
+  }
 }
 
 function renderFinish() {
   template("finish");
+  const duel = view.mode === "duel";
   const ranking = view.players.map((player, seat) => ({ ...player, seat })).sort((a, b) => b.depth - a.depth);
   const best = ranking[0].depth;
-  if (view.mode === "duel") {
+  const heading = inPanel("[data-heading]");
+  const description = inPanel("[data-description]");
+  if (duel) {
     const winners = ranking.filter(player => player.depth === best);
     const winner = winners[0];
-    const names = new Intl.ListFormat("pt-BR").format(winners.map(player => player.name));
-    $("[data-heading]").textContent = winners.length > 1 ? "Empate na mina!" :
+    const names = listFormat.format(winners.map(player => player.name));
+    heading.textContent = winners.length > 1 ? "Empate na mina!" :
       winner.seat === view.you ? "Você venceu!" : `${winner.name} venceu!`;
     const verb = winners.length > 1 ? "cavaram" : "cavou";
-    $("[data-description]").textContent = `${names} ${verb} ${best} ${best === 1 ? "bloco" : "blocos"} e ${winners.length > 1 ? "chegaram" : "chegou"} mais fundo.`;
+    description.textContent = `${names} ${verb} ${best} ${best === 1 ? "bloco" : "blocos"} e ${winners.length > 1 ? "chegaram" : "chegou"} mais fundo.`;
   } else {
-    $("[data-heading]").textContent = `${best} ${best === 1 ? "bloco cavado" : "blocos cavados"}`;
-    $("[data-description]").textContent = `Você terminou em Y ${64 - best}, na camada ${layerName(best).toLowerCase()}.`;
+    heading.textContent = `${best} ${best === 1 ? "bloco cavado" : "blocos cavados"}`;
+    description.textContent = `Você terminou em Y ${64 - best}, na camada ${layerName(best).toLowerCase()}.`;
     if (challengeGoal !== null) {
       const comparison = best === challengeGoal ? "Você igualou a marca." :
         best > challengeGoal ? "Você superou a marca." : "A marca ficou com seu amigo.";
-      $("[data-description]").textContent += ` ${comparison} A meta era ${challengeGoal} blocos.`;
+      description.textContent += ` ${comparison} A meta era ${challengeGoal} ${challengeGoal === 1 ? "bloco" : "blocos"}.`;
     }
-    $("#share-challenge").hidden = false;
-    $("#share-challenge").addEventListener("click", shareChallenge);
-    $("#round-summary").hidden = !view.history.length;
-    const top = Math.max(1, ...view.history.map(results => results[0]));
-    for (const [index, results] of view.history.entries()) {
-      const depth = results[0];
-      const cell = document.createElement("div");
-      cell.setAttribute("aria-label", `Rodada ${index + 1}: ${depth} blocos`);
-      cell.style.setProperty("--fill", `${depth * 100 / top}%`);
-      cell.textContent = depth;
-      $("#round-summary").append(cell);
-    }
+    const share = inPanel("#share-challenge");
+    share.hidden = false;
+    share.addEventListener("click", shareChallenge);
   }
-  ranking.forEach(({ depth, seat }) => {
-    const row = outcomeElement(seat, layerName(depth), `${depth} ${depth === 1 ? "bloco" : "blocos"}`);
-    if (view.mode === "duel") {
-      const place = document.createElement("span");
-      place.className = "outcome-place";
-      place.textContent = `${ranking.findIndex(player => player.depth === depth) + 1}º`;
-      row.prepend(place);
-    }
-    $("#final-depths").append(row);
-  });
-  $("#rematch").addEventListener("click", () => act("start"));
+  const list = inPanel("#final-depths");
+  for (const { depth, seat } of ranking) {
+    list.append(rankingItem(seat, depth, duel ? ranking.findIndex(player => player.depth === depth) + 1 : 0));
+  }
+  inPanel("#rematch").addEventListener("click", () => act("start"));
+  const adjust = inPanel("#adjust");
+  if (duel) {
+    adjust.addEventListener("click", () => act("configure", { settings: rulesOf(view) }));
+  } else {
+    adjust.textContent = "Mudar regras";
+    adjust.addEventListener("click", () => leave({ open: true }));
+  }
+  renderHistory(duel);
 }
 
 async function shareChallenge() {
   const url = urlFor(view.challenge, "desafio");
   url.searchParams.set("meta", view.players[0].depth);
-  const status = $("#share-status");
+  if (view.challenge?.startsWith("livre-")) url.searchParams.set("regras", encodeRules(rulesOf(view)));
+  const status = inPanel("#share-status");
   status.hidden = false;
   try {
     await navigator.clipboard.writeText(url.href);
-    status.textContent = "Link do desafio copiado.";
+    status.textContent = "Link do desafio copiado. Quem abrir joga as mesmas perguntas com as mesmas regras.";
   } catch {
     const link = document.createElement("a");
     link.href = url.href;
@@ -598,67 +1039,114 @@ async function shareChallenge() {
 function syncControls() {
   if (!view) return;
   const busy = pending || roomEnded;
+  const host = view.you === 0;
+  const rules = rulesOf(view);
   if (view.phase === "lobby") {
     const count = view.players.filter(Boolean).length;
-    const countLabel = `${count} de ${view.capacity} jogadores`;
-    const counter = $("#room-count");
-    if (counter.textContent !== countLabel) counter.textContent = countLabel;
-    const start = $("#start");
-    start.disabled = busy || view.you !== 0 || count < 2;
-    start.textContent = count < 2 ? "Aguardando jogadores…" : view.you !== 0 ? "Aguardando o início…" : "Começar duelo";
+    setText(inPanel("#room-count"), `${count} de ${view.capacity} jogadores`);
+    const editor = inPanel(".rules-editor");
+    if (editor && !queuedRules && !pending) {
+      writeRules(editor, rules);
+      editor.dataset.rounds = view.rounds;
+      describeRules(editor, rules);
+    }
+    const fixed = inPanel(".rules-fixed");
+    if (fixed) {
+      showFixedRules(fixed, rules, { duel: true, rounds: view.rounds },
+        `Definidas por ${view.players[0]?.name ?? "quem criou a sala"}.`);
+    }
+    const start = inPanel("#start");
+    start.disabled = busy || !host || count < 2 || questionCount(rules) === 0;
+    setText(start, count < 2 ? "Aguardando jogadores…" : !host ? "Aguardando o início…" : "Começar duelo");
   }
   if (view.phase === "question") {
     const answered = view.answered[view.you];
-    const responses = view.answered.filter(Boolean).length;
-    const form = $("#answer-form");
-    form.hidden = answered;
-    $("#search").disabled = roomEnded;
-    $("#dig").disabled = busy || answered || !answerChoice();
-    const status = $("#answer-status");
+    inPanel("#answer-form").hidden = answered;
+    const search = inPanel("#search");
+    search.disabled = roomEnded;
+    const ready = rules.hints ? Boolean(answerChoice()) : Boolean(normalized(search.value));
+    inPanel("#dig").disabled = busy || answered || !ready;
+    const status = inPanel("#answer-status");
     status.hidden = !answered;
-    const reply = `Resposta enviada. ${responses} de ${view.players.length} jogadores responderam.`;
-    if (answered && status.textContent !== reply) status.textContent = reply;
+    if (answered) {
+      const waiting = view.players.filter((_, seat) => !view.answered[seat]).map(player => player.name);
+      const mine = sentAnswer?.room === room && sentAnswer.round === view.round
+        ? `Você respondeu ${sentAnswer.name}.` : "Resposta enviada.";
+      setText(status, `${mine} ${waiting.length ? `Aguardando ${listFormat.format(waiting)}.` : "Revelando as respostas…"}`);
+    }
   }
   if (view.phase === "reveal") {
-    const button = $("#continue");
+    const button = inPanel("#continue");
     const ready = view.ready[view.you];
     button.disabled = busy || ready;
     const readied = view.ready.filter(Boolean).length;
-    button.textContent = ready ? `Aguardando jogadores… ${readied}/${view.players.length}` :
-      view.round + 1 === view.rounds ? "Ver resultado" : "Próxima rodada";
+    setText(button, ready ? `Aguardando jogadores… ${readied}/${view.players.length}` :
+      view.round + 1 === view.rounds ? "Ver resultado" : "Próxima rodada");
   }
   if (view.phase === "finished") {
-    const rematch = $("#rematch");
-    rematch.disabled = busy || view.you !== 0;
-    rematch.textContent = view.you === 0 ? (view.mode === "random" ? "Sortear nova partida" : "Jogar de novo") : "Aguardando revanche…";
+    const duel = view.mode === "duel";
+    const rematch = inPanel("#rematch");
+    rematch.disabled = busy || !host;
+    setText(rematch, !host ? "Aguardando quem criou a sala…" : view.mode === "random" ? "Sortear nova partida" : "Jogar de novo");
+    const adjust = inPanel("#adjust");
+    adjust.hidden = !host || !(duel || view.mode === "random");
+    adjust.disabled = busy;
   }
 }
 
 function updateTimer() {
-  const timer = $("#seconds");
-  if (!timer || hud.hidden) return;
-  const remaining = view.phase === "question"
-    ? Math.min(15, Math.max(0, view.deadline + clockOffset - Date.now()) / 1_000)
-    : 0;
-  const seconds = Math.ceil(remaining);
-  if (timer.textContent !== String(seconds)) timer.textContent = seconds;
-  timer.parentElement.classList.toggle("urgent", seconds <= 5);
-  $("#time-bar").value = remaining;
-  $("#time-bar").classList.toggle("urgent", seconds <= 5);
+  if (!view) return;
+  const timer = hud.hidden ? null : inHud("#seconds");
+  if (timer) {
+    const total = rulesOf(view).seconds;
+    const remaining = view.phase === "question"
+      ? Math.min(total, Math.max(0, view.deadline + clockOffset - Date.now()) / 1_000)
+      : 0;
+    const seconds = Math.ceil(remaining);
+    setText(timer, String(seconds));
+    timer.parentElement.classList.toggle("urgent", seconds <= 5);
+    const bar = inHud("#time-bar");
+    bar.value = remaining;
+    bar.classList.toggle("urgent", seconds <= 5);
+  }
+  const countdown = inPanel("#reveal-timer");
+  if (countdown) {
+    countdown.hidden = view.phase !== "reveal" || view.deadline == null;
+    if (!countdown.hidden) {
+      const left = Math.max(0, Math.ceil((view.deadline + clockOffset - Date.now()) / 1_000));
+      const next = view.round + 1 === view.rounds ? "O resultado aparece" : "A próxima rodada começa";
+      setText(countdown, `${next} em ${left} s ou quando todos estiverem prontos.`);
+    }
+  }
 }
 
-$("#help").addEventListener("click", () => $("#instructions").showModal());
-$("#leave").addEventListener("click", () => {
-  const nickname = view?.players[view.you]?.name;
+function leave(options = {}) {
+  const mode = view?.mode;
+  const nickname = mode === "duel" ? view.players[view.you]?.name ?? "" : "";
   history.replaceState(null, "", urlFor(""));
-  showHome("", nickname);
-  $("#enter").focus();
+  showHome({ nickname, mode: mode === "random" || mode === "duel" ? mode : "daily", ...options });
+  (options.open ? inPanel(".rules-editor summary") : inPanel("#enter"))?.focus();
+}
+
+if (catalog.game) {
+  for (const element of document.querySelectorAll("[data-game-version]")) element.textContent = catalog.game;
+}
+$("#help").addEventListener("click", () => {
+  const context = view ? { rules: rulesOf(view), rounds: view.rounds, duel: view.mode === "duel" } : homeState;
+  if (context) fillChips($("#help-rules"), ruleItems(context.rules, context));
+  $("#instructions").showModal();
 });
+$("#leave").addEventListener("click", () => leave());
 document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
 setInterval(poll, 950);
 setInterval(updateTimer, 150);
 
-showHome(inviteCode, "", initialChallenge, initialChallenge ? validGoal(params.get("meta")) : null);
+showHome({
+  code: inviteCode,
+  challenge: initialChallenge,
+  goal: initialChallenge ? validGoal(params.get("meta")) : null,
+  rules: initialChallenge.startsWith("livre-") ? decodeRules(params.get("regras")) : defaults
+});
 const rememberedKey = validCode.test(resumeCode) && storage.get(storagePrefix + resumeCode);
 if (rememberedKey) {
   const ticket = generation;

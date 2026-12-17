@@ -1,4 +1,5 @@
 const canvas = document.querySelector("#shaft");
+const viewport = canvas.parentElement;
 const hud = document.querySelector("#round-hud");
 const reward = document.querySelector("#round-reward");
 const ctx = canvas.getContext("2d");
@@ -23,6 +24,7 @@ let drawn = [0];
 let targets = [0];
 let solo = true;
 let guides = false;
+let tags = false;
 let player = 0;
 let frame = 0;
 let previousTime = 0;
@@ -293,7 +295,8 @@ function render(time) {
   const near = solo ? drawn[0] : Math.min(...drawn);
   const far = solo ? drawn[0] : Math.max(...drawn);
   const cameraPlayer = solo ? 0 : player;
-  const top = Math.min(height * .72, Math.max(height * .26, overlayBottom + 42));
+  // Etiquetas de resposta ficam sobre a cabeça dos mineradores: reserva espaço abaixo do HUD.
+  const top = Math.min(height * .72, Math.max(height * .26, overlayBottom + (tags ? 88 : 42)));
   const bottom = height - 25;
   const anchor = Math.min(bottom, Math.max(top + 10, height * .49));
   const scale = Math.min(blockHeight, (bottom - top) / Math.max(1, far - near));
@@ -309,6 +312,8 @@ function render(time) {
     const foot = surface + drawn[index] * scale;
     drawMiner(x, foot, index);
     drawSparks(x, foot, index);
+    viewport.style.setProperty(`--miner-${index}-x`, `${(x * 100 / width).toFixed(2)}%`);
+    viewport.style.setProperty(`--miner-${index}-y`, `${((foot - 36) * 100 / height).toFixed(2)}%`);
   });
   if (guides) drawRuler(surface, scale);
   if (lanes.some((_, index) => drawn[index] !== targets[index])) {
@@ -325,9 +330,10 @@ function refresh() {
 export function setMineDepths(depths, options = {}) {
   const nextSolo = options.solo ?? true;
   const nextGuides = options.guides ?? false;
+  const nextTags = options.tags ?? false;
   const nextPlayer = Math.max(0, Math.min(depths.length - 1, options.player ?? 0));
   const changedSeats = depths.length !== targets.length;
-  if (nextSolo === solo && nextGuides === guides && nextPlayer === player
+  if (nextSolo === solo && nextGuides === guides && nextTags === tags && nextPlayer === player
       && !changedSeats && depths.every((depth, index) => depth === targets[index])) return;
 
   if (nextSolo !== solo || changedSeats || depths.some((depth, index) => depth < targets[index])) {
@@ -336,6 +342,7 @@ export function setMineDepths(depths, options = {}) {
   targets = [...depths];
   solo = nextSolo;
   guides = nextGuides;
+  tags = nextTags;
   player = nextPlayer;
   refresh();
 }

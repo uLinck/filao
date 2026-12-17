@@ -1,18 +1,21 @@
-import { mkdir, readFile, writeFile, copyFile } from "node:fs/promises";
-import { questions } from "./questions.js";
-import catalog from "./catalog/java-1.21.11.json" with { type: "json" };
+import { mkdir, readFile, readdir, writeFile, copyFile } from "node:fs/promises";
+import catalog from "./catalog/catalog.json" with { type: "json" };
 
-for (const question of [...questions, ...catalog.prompts]) {
-  const accepted = Object.keys(question.scores);
-  const options = question.options ?? catalog.categories[question.category];
-  if (accepted.length < 2 || accepted.some(name => !options.includes(name))) {
-    throw new Error(`Confira as respostas da pergunta: ${question.prompt}`);
+const ids = new Set();
+for (const question of catalog.prompts) {
+  const options = catalog.categories[question.category];
+  const answers = Object.entries(question.answers ?? {});
+  if (!options || answers.length < 2 || ids.has(question.id) || !["facil", "dificil"].includes(question.level)
+      || answers.some(([name, tier]) => !options.includes(name) || ![1, 2, 3, 4, 5].includes(tier))) {
+    throw new Error(`Confira as respostas da pergunta: ${question.id ?? question.prompt}`);
   }
+  ids.add(question.id);
 }
 
-if (new Set(catalog.prompts.map(question => question.prompt)).size !== catalog.prompts.length) {
-  throw new Error("Existem perguntas repetidas no catálogo.");
-}
+const pool = Object.fromEntries(Object.keys(catalog.categories).map(category => {
+  const count = level => catalog.prompts.filter(question => question.category === category && question.level === level).length;
+  return [category, { facil: count("facil"), dificil: count("dificil") }];
+}));
 
 const files = {
   "/": ["public/index.html", "text/html"],
@@ -27,17 +30,17 @@ for (const [url, [path, type]] of Object.entries(files)) {
 }
 assets["/catalog.js"] = [
   `export const version = ${JSON.stringify(catalog.version)};
-export const categories = ${JSON.stringify(catalog.categories)};`,
+export const game = ${JSON.stringify(catalog.game)};
+export const categories = ${JSON.stringify(catalog.categories)};
+export const pool = ${JSON.stringify(pool)};`,
   "text/javascript; charset=utf-8"
 ];
 
-const questionSource = await readFile("questions.js", "utf8");
 const rooms = (await readFile("rooms.js", "utf8")).replace(/^import .*\n/gm, "");
 const manifest = JSON.parse(await readFile(".openai/hosting.json", "utf8"));
 if (!manifest.project_id || manifest.d1 !== "DB") throw new Error("Hosting manifest is incomplete.");
 
 const worker = `
-${questionSource}
 const catalog = ${JSON.stringify(catalog)};
 ${rooms}
 const assets = ${JSON.stringify(assets)};
@@ -59,6 +62,9 @@ export default {
 `;
 
 await mkdir("dist/server", { recursive: true });
-await mkdir("dist/.openai", { recursive: true });
+await mkdir("dist/.openai/drizzle", { recursive: true });
 await writeFile("dist/server/index.js", worker);
 await copyFile(".openai/hosting.json", "dist/.openai/hosting.json");
+for (const name of (await readdir("drizzle")).filter(name => name.endsWith(".sql"))) {
+  await copyFile(`drizzle/${name}`, `dist/.openai/drizzle/${name}`);
+}
