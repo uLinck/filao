@@ -1,5 +1,6 @@
 import { mkdir, readFile, readdir, writeFile, copyFile } from "node:fs/promises";
 import catalog from "./catalog/catalog.json" with { type: "json" };
+import craftingCatalog from "./catalog/crafting.json" with { type: "json" };
 
 const ids = new Set();
 for (const question of catalog.prompts) {
@@ -18,7 +19,13 @@ const pool = Object.fromEntries(Object.keys(catalog.categories).map(category => 
 }));
 
 const files = {
-  "/": ["public/index.html", "text/html"],
+  "/": ["public/menu.html", "text/html"],
+  "/escavacao": ["public/index.html", "text/html"],
+  "/crafting": ["public/crafting.html", "text/html"],
+  "/crafting.css": ["public/crafting.css", "text/css"],
+  "/crafting.js": ["public/crafting.js", "text/javascript"],
+  "/crafting-rules.js": ["public/crafting-rules.js", "text/javascript"],
+  "/crafting-icons.js": ["public/crafting-icons.js", "text/javascript"],
   "/style.css": ["public/style.css", "text/css"],
   "/game.js": ["public/game.js", "text/javascript"],
   "/mine.js": ["public/mine.js", "text/javascript"],
@@ -40,19 +47,29 @@ export const categories = ${JSON.stringify(catalog.categories)};
 export const pool = ${JSON.stringify(pool)};`,
   "text/javascript; charset=utf-8"
 ];
-
+assets["/crafting-textures.js"] = ["export default new Set();", "text/javascript; charset=utf-8"];
 const rooms = (await readFile("rooms.js", "utf8")).replace(/^import .*\r?\n/gm, "");
+const craftingRules = assets["/crafting-rules.js"][0].replace(/^export /gm, "");
+const craftingServer = (await readFile("crafting-server.js", "utf8"))
+  .replace(/^import .*\r?\n/gm, "").replace(/^export /gm, "");
 const manifest = JSON.parse(await readFile(".openai/hosting.json", "utf8"));
 if (!manifest.project_id || manifest.d1 !== "DB") throw new Error("Hosting manifest is incomplete.");
 
 const worker = `
 const catalog = ${JSON.stringify(catalog)};
+const craftingCatalog = ${JSON.stringify(craftingCatalog)};
 ${rooms}
+${craftingRules}
+${craftingServer}
 const assets = ${JSON.stringify(assets)};
+assets["/crafting-catalog.js"] = ["export default " + JSON.stringify(craftingCatalog) + ";", "text/javascript; charset=utf-8"];
 export default {
   fetch(request, env) {
-    const path = new URL(request.url).pathname;
+    const url = new URL(request.url);
+    let path = url.pathname;
+    if (path === "/api/crafting") return craftingRequest(request);
     if (path.startsWith("/api/")) return roomRequest(request, databaseStore(env.DB));
+    if (path === "/" && ["sala", "partida", "desafio"].some(key => url.searchParams.has(key))) path = "/escavacao";
     const asset = Object.hasOwn(assets, path) && assets[path];
     if (!asset) return new Response("Página não encontrada.", { status: 404 });
     return new Response(asset[0], {

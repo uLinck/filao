@@ -100,6 +100,7 @@ small { font-size: inherit; }
 .outline-button:hover:enabled { background: #5a523f; box-shadow: inset 2px 2px #8f8262, inset -2px -3px #2f2a1f; }
 .outline-button:active:enabled { box-shadow: inset 2px 3px #2a261c, inset -2px -2px #74694f; translate: 0 1px; }
 .outline-button:disabled { color: var(--muted); }
+.mode-menu-link { text-decoration: none; }
 .help-icon { display: grid; place-items: center; width: 18px; height: 18px; border: 1px solid #87917f; border-radius: 50%; color: #dce5ce; font-size: .75rem; }
 .text-button { color: var(--muted); background: transparent; padding-inline: 3px; }
 .text-button:hover { color: var(--lime); text-decoration: underline; text-underline-offset: 4px; }

@@ -4,6 +4,9 @@ import { readFileSync, readdirSync } from "node:fs";
 import { Readable } from "node:stream";
 
 import worker from "./dist/server/index.js";
+import { loadLocalTextures } from "./local-textures.mjs";
+
+const textures = loadLocalTextures();
 
 const sqlite = new DatabaseSync(":memory:");
 const migrations = new URL("./drizzle/", import.meta.url);
@@ -33,11 +36,12 @@ const server = createServer(async (incoming, outgoing) => {
     options.duplex = "half";
   }
   const request = new Request(new URL(incoming.url, `http://127.0.0.1:${port}`), options);
-  const response = await worker.fetch(request, { DB: db });
+  const response = textures?.fetch(request, incoming.socket.remoteAddress) ?? await worker.fetch(request, { DB: db });
   outgoing.writeHead(response.status, Object.fromEntries(response.headers));
   outgoing.end(Buffer.from(await response.arrayBuffer()));
 });
 
 server.listen(port, "0.0.0.0", () => {
   console.log(`Filão disponível em http://127.0.0.1:${server.address().port}`);
+  if (textures?.size) console.log(`Texturas locais do Minecraft disponíveis para ${textures.size} itens.`);
 });

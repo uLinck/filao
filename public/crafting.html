@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#241c15">
+  <meta name="description" content="Descubra as receitas secretas de Minecraft no Crafting do Filão.">
+  <title>Crafting — Filão</title>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Pixelify+Sans:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/crafting.css">
+  <script type="module" src="/crafting.js"></script>
+</head>
+<body class="crafting-page">
+  <main class="craft">
+    <header class="masthead">
+      <a class="outline-button mode-menu-link" href="/">Modos de jogo</a>
+      <button class="outline-button" id="craft-help" type="button">Como jogar</button>
+    </header>
+
+    <h1>Crafting</h1>
+    <form id="craft-setup" class="craft-panel craft-setup">
+      <div class="field">
+        <label for="craft-total">Quantas rodadas?</label>
+        <input id="craft-total" type="number" min="1" max="20" value="5" required>
+      </div>
+      <button class="primary-button" type="submit">Começar partida</button>
+    </form>
+
+    <div class="craft-meta" id="craft-meta" hidden>
+      <strong id="craft-round"></strong>
+      <span id="craft-count">0/10 tentativas</span>
+    </div>
+
+    <p id="craft-status" class="craft-status" role="status"></p>
+    <button id="craft-retry" class="outline-button" type="button" hidden>Tentar novamente</button>
+
+    <div id="craft-play" hidden>
+      <section class="craft-panel craft-table" aria-label="Mesa de trabalho">
+        <div class="craft-table-head">
+          <h2>Mesa de trabalho</h2>
+          <button class="text-button" id="craft-clear" type="button">Limpar mesa</button>
+        </div>
+        <div class="craft-board">
+          <div class="craft-grid" id="craft-grid" aria-label="Casas da mesa"></div>
+          <span class="craft-arrow" aria-hidden="true">➜</span>
+          <div class="craft-output">
+            <button class="craft-slot craft-result" id="craft-result" type="button" aria-label="Testar receita" disabled></button>
+            <span id="craft-result-name">Resultado</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="craft-panel craft-inventory" aria-labelledby="craft-inventory-title">
+        <h2 id="craft-inventory-title">Ingredientes</h2>
+        <p id="craft-selection">Escolha um item e coloque na mesa.</p>
+        <div class="craft-palette" id="craft-palette" aria-label="Paleta de ingredientes"></div>
+      </section>
+    </div>
+
+    <section class="craft-panel craft-finish" id="craft-finish" aria-labelledby="craft-finish-title" hidden>
+      <h2 id="craft-finish-title"></h2>
+      <p id="craft-solution"></p>
+      <div class="craft-grid craft-mini-grid" id="craft-solution-grid" aria-label="Receita da rodada"></div>
+      <p id="craft-score"></p>
+      <button id="craft-next" class="primary-button" type="button">Próxima rodada</button>
+    </section>
+
+
+    <section class="craft-panel craft-history" id="craft-history-panel" aria-labelledby="craft-history-title" hidden>
+      <h2 id="craft-history-title">Tentativas</h2>
+      <ul class="craft-legend" aria-label="Cores das dicas">
+        <li data-mark="exact">✓ Certo</li>
+        <li data-mark="present">↔ Outra casa</li>
+        <li data-mark="absent">× Fora ou em excesso</li>
+      </ul>
+      <ol id="craft-history"></ol>
+    </section>
+  </main>
+
+  <dialog id="craft-instructions" aria-labelledby="craft-instructions-title">
+    <div class="dialog-top">
+      <h2 id="craft-instructions-title">Como jogar</h2>
+      <form method="dialog"><button class="outline-button">Fechar</button></form>
+    </div>
+    <p>Escolha quantas rodadas quer jogar. Cada rodada sorteia uma receita secreta e mantém a mesma paleta durante as 10 tentativas.</p>
+    <ol class="rules-list">
+      <li>Escolha um ingrediente da paleta e clique nas casas da mesa 3×3. Para retirar um item, clique de novo nele com o mesmo ingrediente selecionado ou use o botão direito.</li>
+      <li>Clique no resultado ou pressione Enter para testar. Só receitas que existem gastam tentativa.</li>
+      <li><b>Verde</b> indica o item certo na casa certa. <b>Amarelo</b> indica um item que fica em outra casa. <b>Vermelho</b> indica um item ausente ou usado em excesso.</li>
+      <li>Se a receita secreta for sem forma, os ingredientes certos ficam verdes em qualquer posição. A paleta guarda a melhor cor de cada item.</li>
+    </ol>
+    <p>A receita tem pelo menos três ingredientes e nunca preenche as nove casas com o mesmo item. Nas primeiras tentativas, experimente receitas com ingredientes variados.</p>
+  </dialog>
+</body>
+</html>
