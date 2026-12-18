@@ -1,4 +1,5 @@
 import originalTextures from "./crafting-textures.js";
+import atlas from "./crafting-sprites.js";
 
 // Ilustrações do Filão, desenhadas em uma grade de 24 pixels.
 const size = 24;
@@ -212,6 +213,20 @@ function drawFallback(item) {
   return icon;
 }
 
+function publicSprite(item) {
+  const index = atlas.tiles[item];
+  if (!Number.isInteger(index)) return drawFallback(item);
+  const icon = document.createElement("span");
+  icon.className = "craft-icon craft-atlas-icon";
+  icon.setAttribute("aria-hidden", "true");
+  const x = index % atlas.columns;
+  const y = Math.floor(index / atlas.columns);
+  icon.style.backgroundImage = `url("${atlas.url}")`;
+  icon.style.backgroundSize = `${atlas.columns * 100}% ${atlas.rows * 100}%`;
+  icon.style.backgroundPosition = `${x / Math.max(1, atlas.columns - 1) * 100}% ${y / Math.max(1, atlas.rows - 1) * 100}%`;
+  return icon;
+}
+
 async function composeTextures(layers) {
   const images = await Promise.all(layers.map(async ([url]) => {
     const image = new Image();
@@ -254,7 +269,7 @@ async function composeTextures(layers) {
 
 export function createCraftIcon(item) {
   const layers = originalTextures.get(item);
-  if (!layers?.length) return drawFallback(item);
+  if (!layers?.length) return publicSprite(item);
   if (layers.length > 1 || layers[0][1] !== null) {
     const icon = document.createElement("canvas");
     icon.className = "craft-icon";
@@ -267,7 +282,7 @@ export function createCraftIcon(item) {
       }));
     }
     composedSprites.get(item).then(sprite => {
-      if (!sprite) return icon.replaceWith(drawFallback(item));
+      if (!sprite) return icon.replaceWith(publicSprite(item));
       icon.width = sprite.width;
       icon.height = sprite.height;
       icon.getContext("2d").drawImage(sprite, 0, 0);
@@ -278,7 +293,7 @@ export function createCraftIcon(item) {
   icon.className = "craft-icon";
   icon.alt = "";
   icon.width = icon.height = size;
-  icon.addEventListener("error", () => icon.replaceWith(drawFallback(item)), { once: true });
+  icon.addEventListener("error", () => icon.replaceWith(publicSprite(item)), { once: true });
   icon.src = layers[0][0];
   return icon;
 }
