@@ -1,3 +1,5 @@
+import originalTextures from "./crafting-textures.js";
+
 // Ilustrações do Filão, desenhadas em uma grade de 24 pixels.
 const size = 24;
 const sprites = new Map();
@@ -195,7 +197,7 @@ export function drawCraftIcon(ctx, item) {
   else drawObject(ctx, id, shape, color, seed);
 }
 
-export function createCraftIcon(item) {
+function drawFallback(item) {
   const icon = document.createElement("canvas");
   icon.className = "craft-icon";
   icon.width = icon.height = size;
@@ -206,5 +208,16 @@ export function createCraftIcon(item) {
     drawCraftIcon(ctx, item);
     sprites.set(item, icon);
   }
+  return icon;
+}
+
+export function createCraftIcon(item) {
+  if (!originalTextures.has(item)) return drawFallback(item);
+  const icon = document.createElement("img");
+  icon.className = "craft-icon";
+  icon.alt = "";
+  icon.width = icon.height = size;
+  icon.addEventListener("error", () => icon.replaceWith(drawFallback(item)), { once: true });
+  icon.src = "/crafting-texture/" + encodeURIComponent(item) + ".png";
   return icon;
 }

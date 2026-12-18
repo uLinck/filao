@@ -20,7 +20,7 @@ Depois de mudar `public/`, `rooms.js` ou `catalog/catalog.json`, rode `npm run b
 
 O menu em `/` abre a Escavação em `/escavacao` e o Crafting em `/crafting`.
 No Crafting, escolha de 1 a 20 rodadas. Cada rodada tem uma receita, uma paleta de 36 ingredientes e até 10 tentativas válidas.
-Os ícones em pixel art são desenhados pelo jogo e aparecem ao abrir a bancada.
+Ao rodar localmente, o Crafting carrega as texturas originais da instalação do Minecraft Java 1.21.11. Se você usa um diretório de instalação personalizado, a variável `FILAO_MINECRAFT_JAR` aponta para o arquivo local. Em ambientes sem esse arquivo, o jogo usa os ícones próprios do Filão.
 
 | Caminho | O que tem |
 |---|---|

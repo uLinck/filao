@@ -115,6 +115,7 @@
   height: auto;
   image-rendering: pixelated;
 }
+img.craft-icon { aspect-ratio: 1; object-fit: cover; object-position: left top; }
 .craft [data-mark="exact"] { --mark: #b6ed8b; --mark-bg: #314b24; }
 .craft [data-mark="present"] { --mark: #ffdc75; --mark-bg: #59461c; }
 .craft [data-mark="absent"] { --mark: #ffaba0; --mark-bg: #592e2b; }
