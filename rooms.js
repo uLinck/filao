@@ -6,6 +6,10 @@ const CATEGORIES = Object.keys(catalog.categories);
 const LEVELS = ["facil", "misto", "dificil"];
 const SECONDS = [15, 20, 30, 45, 60, 90, 120];
 const REVEAL_SECONDS = [10, 20, 30, 60];
+// Mesma lista e ordem de public/reactions.js. A picareta aceita o U+FE0F opcional.
+const REACTIONS = ["👏", "😂", "😱", "🔥", "😭", "🤯", "💎", "\u26CF\uFE0F"];
+const REACTION_GAP = 700;
+const REACTION_LIFETIME = 5_000;
 // The estimated rarity counts as this many answers until real answers outweigh it.
 const PRIOR_VOTES = 12;
 const PERCENT_SAMPLE = 10;
@@ -238,8 +242,22 @@ function roomView(room, key, now, catalogVersion) {
     ready: room.ready,
     results: reveal ? room.results : null,
     insights: reveal ? room.insights ?? null : null,
-    history: room.history ?? []
+    history: room.history ?? [],
+    reactions: room.players.map((_, seat) => {
+      const reaction = room.reactions?.[seat];
+      return reaction && now - reaction.at < REACTION_LIFETIME ? reaction : null;
+    })
   };
+}
+
+function react(room, you, emoji, now) {
+  if (solo(room)) throw new RoomError("Reações só existem no duelo.", 409);
+  const plain = typeof emoji === "string" ? emoji.replaceAll("\uFE0F", "") : null;
+  const choice = REACTIONS.find(option => option.replaceAll("\uFE0F", "") === plain);
+  if (!choice) throw new RoomError("Escolha uma das reações.");
+  room.reactions ??= [];
+  if (now - (room.reactions[you]?.at ?? -Infinity) < REACTION_GAP) throw new RoomError("Calma! Uma reação por vez.", 429);
+  room.reactions[you] = { emoji: choice, at: now };
 }
 
 function playerName(name) {
@@ -328,6 +346,10 @@ export async function handleRooms(action, code, input, store, now = Date.now()) 
           if (room.phase !== "lobby") throw new RoomError("A partida já começou.", 409);
           room.players = [...players, newPlayer(playerName(input.name), key)];
           changed = true;
+        } else if (action === "react") {
+          react(room, you, input.emoji, now);
+          await updatePhase(room, now, store);
+          changed = true;
         } else if (await updatePhase(room, now, store)) {
           changed = true;
         } else if (perform(room, you, action, input, now)) {
@@ -403,7 +425,7 @@ async function readInput(request) {
 
 export async function roomRequest(request, store) {
   const path = new URL(request.url).pathname;
-  const match = /^\/api\/salas\/([A-Z2-9]{8})\/(join|state|start|answer|ready|configure)$/.exec(path);
+  const match = /^\/api\/salas\/([A-Z2-9]{8})\/(join|state|start|answer|ready|configure|react)$/.exec(path);
   if (request.method !== "POST" || (!match && path !== "/api/salas")) {
     return json({ error: "Endereço inválido." }, 404);
   }

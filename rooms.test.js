@@ -155,6 +155,60 @@ test("only the host changes the rules, and a finished duel reopens its lobby", a
   assert.equal(new Set(room.draw.slice(0, 2).map(index => catalog.prompts[index].category)).size, 2);
 });
 
+function duelLobby() {
+  return {
+    code: "CAVA2345", phase: "lobby", mode: "duel", bank: catalog.version, round: 0, draw: [],
+    players: [0, 1].map(seat => ({ key: playerKey(seat), name: `Jogador ${seat}`, depth: 0 })),
+    deadline: null, answers: [null, null], ready: [false, false], history: [], settings: normalizeSettings()
+  };
+}
+
+test("a duel reaction reaches the other players and fades after a few seconds", async () => {
+  const store = roomStore(duelLobby());
+  const react = (seat, emoji, at) => handleRooms("react", "CAVA2345", { key: playerKey(seat), emoji }, store, at);
+  const state = (seat, at) => handleRooms("state", "CAVA2345", { key: playerKey(seat) }, store, at);
+
+  const sent = await react(0, "🔥", now);
+  assert.deepEqual(sent.value.reactions, [{ emoji: "🔥", at: now }, null]);
+  assert.deepEqual((await state(1, now + 900)).value.reactions, [{ emoji: "🔥", at: now }, null]);
+
+  const pickaxe = await react(1, "\u26CF", now + 1_000);
+  assert.deepEqual(pickaxe.value.reactions[1], { emoji: "\u26CF\uFE0F", at: now + 1_000 }, "the variation selector is optional");
+  assert.deepEqual((await state(1, now + 5_000)).value.reactions, [null, { emoji: "\u26CF\uFE0F", at: now + 1_000 }]);
+  assert.deepEqual((await state(0, now + 6_000)).value.reactions, [null, null]);
+});
+
+test("reactions accept only listed emojis, from players, one at a time, only in duels", async () => {
+  const store = roomStore(duelLobby());
+  const react = (seat, emoji, at = now) => handleRooms("react", "CAVA2345", { key: playerKey(seat), emoji }, store, at);
+
+  assert.equal((await react(0, "🍕")).status, 400);
+  assert.equal((await react(0, ["👏"])).status, 400);
+  assert.equal((await react(9, "👏")).status, 403);
+  assert.ok((await react(0, "👏")).value);
+  const early = await react(0, "😂", now + 699);
+  assert.deepEqual([early.status, early.error], [429, "Calma! Uma reação por vez."]);
+  assert.ok((await react(1, "😂", now + 699)).value, "the limit is per seat");
+  assert.equal((await react(0, "😂", now + 700)).value.reactions[0].emoji, "😂");
+
+  const solo = roomStore(null);
+  await handleRooms("create", null, { key: playerKey(1), mode: "random" }, solo, now);
+  const { room } = await solo.load();
+  assert.equal((await handleRooms("react", room.code, { key: playerKey(1), emoji: "👏" }, solo, now)).status, 409);
+});
+
+test("reacting works mid-round and never swallows the round change", async () => {
+  const { question, ...initial } = groupRound();
+  const store = roomStore(initial);
+  const during = await handleRooms("react", initial.code, { key: playerKey(2), emoji: "😱" }, store, now + 27_000);
+  assert.equal(during.value.phase, "question");
+  assert.deepEqual(during.value.answered, [false, false, false, false]);
+
+  const late = await handleRooms("react", initial.code, { key: playerKey(3), emoji: "😭" }, store, now + 31_000);
+  assert.equal(late.value.phase, "reveal");
+  assert.deepEqual(late.value.reactions.map(reaction => reaction?.emoji ?? null), [null, null, "😱", "😭"]);
+});
+
 test("the daily match is the same for everyone and ignores custom rules", async () => {
   const create = async settings => {
     const store = roomStore(null);
