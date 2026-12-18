@@ -3,6 +3,7 @@ import originalTextures from "./crafting-textures.js";
 // Ilustrações do Filão, desenhadas em uma grade de 24 pixels.
 const size = 24;
 const sprites = new Map();
+const composedSprites = new Map();
 const materials = [
   [/(^|_)light_blue(_|$)/, 198, 68, 59], [/(^|_)light_gray(_|$)/, 52, 10, 62],
   [/(^|_)white(_|$)|paper|quartz|bone|feather/, 46, 29, 81],
@@ -211,13 +212,73 @@ function drawFallback(item) {
   return icon;
 }
 
+async function composeTextures(layers) {
+  const images = await Promise.all(layers.map(async ([url]) => {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    return image;
+  }));
+  const frameSize = image => Math.min(image.naturalWidth, image.naturalHeight);
+  const side = Math.max(...images.map(frameSize));
+  const [sprite, layer] = Array.from({ length: 2 }, () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = side;
+    return canvas;
+  });
+  const context = sprite.getContext("2d");
+  const layerContext = layer.getContext("2d", { willReadFrequently: true });
+  layerContext.imageSmoothingEnabled = false;
+
+  images.forEach((image, index) => {
+    const frame = frameSize(image);
+    const [, tint] = layers[index];
+    layerContext.clearRect(0, 0, side, side);
+    layerContext.drawImage(image, 0, 0, frame, frame, 0, 0, side, side);
+    if (tint !== null) {
+      const pixels = layerContext.getImageData(0, 0, side, side);
+      const red = ((tint >> 16) & 255) / 255;
+      const green = ((tint >> 8) & 255) / 255;
+      const blue = (tint & 255) / 255;
+      for (let i = 0; i < pixels.data.length; i += 4) {
+        pixels.data[i] *= red;
+        pixels.data[i + 1] *= green;
+        pixels.data[i + 2] *= blue;
+      }
+      layerContext.putImageData(pixels, 0, 0);
+    }
+    context.drawImage(layer, 0, 0);
+  });
+  return sprite;
+}
+
 export function createCraftIcon(item) {
-  if (!originalTextures.has(item)) return drawFallback(item);
+  const layers = originalTextures.get(item);
+  if (!layers?.length) return drawFallback(item);
+  if (layers.length > 1 || layers[0][1] !== null) {
+    const icon = document.createElement("canvas");
+    icon.className = "craft-icon";
+    icon.width = icon.height = size;
+    icon.setAttribute("aria-hidden", "true");
+    if (!composedSprites.has(item)) {
+      composedSprites.set(item, composeTextures(layers).catch(() => {
+        composedSprites.delete(item);
+        return null;
+      }));
+    }
+    composedSprites.get(item).then(sprite => {
+      if (!sprite) return icon.replaceWith(drawFallback(item));
+      icon.width = sprite.width;
+      icon.height = sprite.height;
+      icon.getContext("2d").drawImage(sprite, 0, 0);
+    });
+    return icon;
+  }
   const icon = document.createElement("img");
   icon.className = "craft-icon";
   icon.alt = "";
   icon.width = icon.height = size;
   icon.addEventListener("error", () => icon.replaceWith(drawFallback(item)), { once: true });
-  icon.src = "/crafting-texture/" + encodeURIComponent(item) + ".png";
+  icon.src = layers[0][0];
   return icon;
 }

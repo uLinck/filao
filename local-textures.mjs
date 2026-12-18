@@ -60,6 +60,21 @@ function readArchive(zip) {
 
 const strip = path => path.replace(/^minecraft:/, "");
 
+function defaultItemModel(model) {
+  if (!model) return null;
+  if (model.type === "minecraft:model" || model.type === "minecraft:special") return model;
+  return defaultItemModel(model.on_false ?? model.fallback ?? model.models?.[0]
+    ?? model.entries?.[0]?.model ?? model.cases?.[0]?.model);
+}
+
+function defaultTint(source) {
+  const value = source?.value ?? source?.default;
+  const rgb = Array.isArray(value)
+    ? value.reduce((packed, channel) => (packed << 8) | Math.round(channel * 255), 0)
+    : (value ?? -1) & 0xffffff;
+  return rgb === 0xffffff ? null : rgb;
+}
+
 function mapTextures(jar) {
   function json(path) {
     const bytes = jar.get(prefix + path);
@@ -76,22 +91,28 @@ function mapTextures(jar) {
     return models.get(name);
   }
 
-  function modelName(model) {
-    if (!model) return null;
-    if (typeof model.model === "string") return model.model;
-    return model.base ?? modelName(model.fallback ?? model.on_false ?? model.default ?? model.models?.[0]);
+  function textureFile(textures, value) {
+    for (let level = 0; value?.startsWith("#") && level < 16; level++) value = textures[value.slice(1)];
+    if (!value || value.startsWith("#")) return null;
+    const path = `${prefix}textures/${strip(value)}.png`;
+    return jar.has(path) ? path : null;
   }
 
   const paths = new Map();
   for (const item of Object.keys(catalog.names)) {
     const id = item.split(":")[0];
-    const model = modelName(json(`items/${id}.json`)?.model);
-    const texture = layers(model);
-    const candidates = [`item/${id}`, texture.layer0, texture.side, texture.all, texture.front, texture.top,
+    const model = defaultItemModel(json(`items/${id}.json`)?.model);
+    const texture = layers(model?.base ?? model?.model);
+    const sprites = Object.keys(texture).filter(key => /^layer\d+$/.test(key)).sort((a, b) => +a.slice(5) - +b.slice(5))
+      .map(key => [textureFile(texture, texture[key]), defaultTint(model?.tints?.[+key.slice(5)])]);
+    if (sprites.length && sprites.every(([path]) => path)) {
+      paths.set(item, sprites);
+      continue;
+    }
+    const candidates = [`item/${id}`, texture.side, texture.all, texture.front, texture.top,
       texture.end, texture.block, texture.particle, `block/${id}`, `item/${id}_16`, ...Object.values(texture)];
-    const path = candidates.filter(value => typeof value === "string")
-      .map(value => `${prefix}textures/${strip(value)}.png`).find(file => jar.has(file));
-    if (path) paths.set(item, path);
+    const path = candidates.map(value => textureFile(texture, value)).find(Boolean);
+    if (path) paths.set(item, [[path, null]]);
   }
   return paths;
 }
@@ -106,8 +127,14 @@ export function loadLocalTextures() {
     if (error.code !== "ENOENT") console.warn("Texturas locais do Minecraft indisponíveis:", error.message);
     return null;
   }
-  const urls = new Map([...paths].map(([item, path]) => [route + encodeURIComponent(item) + ".png", path]));
-  const module = `export default new Set(${JSON.stringify([...paths.keys()])});`;
+  const urls = new Map();
+  const sprites = [...paths].map(([item, layers]) => [item, layers.map(([path, tint], index) => {
+    const suffix = index ? `.${index}.png` : ".png";
+    const url = route + encodeURIComponent(item) + suffix;
+    urls.set(url, path);
+    return [url, tint];
+  })]);
+  const module = `export default new Map(${JSON.stringify(sprites)});`;
   const headers = {
     "Cross-Origin-Resource-Policy": "same-origin",
     "X-Content-Type-Options": "nosniff",
