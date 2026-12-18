@@ -68,6 +68,7 @@ export default {
     const url = new URL(request.url);
     let path = url.pathname;
     if (path === "/api/crafting") return craftingRequest(request);
+    if (path === "/api/crafting/duel") return craftingDuelRequest(request, databaseStore(env.DB));
     if (path.startsWith("/api/")) return roomRequest(request, databaseStore(env.DB));
     if (path === "/" && ["sala", "partida", "desafio"].some(key => url.searchParams.has(key))) path = "/escavacao";
     const asset = Object.hasOwn(assets, path) && assets[path];

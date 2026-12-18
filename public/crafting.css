@@ -65,14 +65,38 @@
 }
 .craft-setup {
   display: flex;
+  flex-wrap: wrap;
   align-items: end;
-  justify-content: space-between;
   gap: 12px;
-  max-width: 470px;
-  margin: 20px auto;
+  margin-top: 18px;
 }
-.craft-setup input { width: 100%; max-width: 115px; }
+.craft-setup input { width: 100%; }
+#craft-total { max-width: 115px; }
 .craft-setup .primary-button { width: auto; }
+.craft-mode h1 { text-align: left; margin: 0 0 8px; text-shadow: none; }
+.craft-mode p, #craft-players { color: var(--muted); }
+.craft-mode .mode-switch a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--surface);
+  color: var(--muted);
+  font-weight: 700;
+  text-decoration: none;
+}
+.craft-mode .mode-switch a:hover { background: #5a523f; }
+.craft-mode .mode-switch a[aria-current="page"] {
+  background: var(--pressed);
+  color: var(--pressed-text);
+  box-shadow: inset 2px 3px #1c2416, inset -2px -2px #5f7348;
+}
+.craft-duel .text-button { min-height: auto; }
+#craft-lobby label { display: block; margin-top: 8px; }
+#craft-players { margin: 12px 0; padding-left: 1.25em; }
+#craft-clock { font-weight: 700; color: var(--amber); }
 .craft-table-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
 .craft-board { display: grid; grid-template-columns: auto auto minmax(65px, 110px); align-items: center; justify-content: center; gap: clamp(8px, 3vw, 24px); }
 .craft-grid { display: grid; grid-template-columns: repeat(3, clamp(42px, 11vw, 62px)); gap: 4px; }

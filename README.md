@@ -19,7 +19,7 @@ Depois de mudar `public/`, `rooms.js` ou `catalog/catalog.json`, rode `npm run b
 ## Estrutura
 
 O menu em `/` abre a Escavação em `/escavacao` e o Crafting em `/crafting`.
-No Crafting, escolha de 1 a 20 rodadas. Cada rodada tem uma receita, uma paleta de 36 ingredientes e até 10 tentativas válidas.
+No Crafting, o modo Do dia compartilha uma receita por dia, o Livre permite escolher de 1 a 20 rodadas e o Duelo recebe de 2 a 4 jogadores por convite. Cada rodada tem uma receita, uma paleta de 36 ingredientes e até 10 tentativas válidas. No duelo, cada rodada também tem um limite de 3 minutos.
 Ao rodar localmente, o Crafting carrega as texturas originais da instalação do Minecraft Java 1.21.11. Se você usa um diretório de instalação personalizado, a variável `FILAO_MINECRAFT_JAR` aponta para o arquivo local. Em ambientes sem esse arquivo, o jogo usa os ícones próprios do Filão.
 
 | Caminho | O que tem |
