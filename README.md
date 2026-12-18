@@ -18,6 +18,10 @@ Depois de mudar `public/`, `rooms.js` ou `catalog/catalog.json`, rode `npm run b
 
 ## Estrutura
 
+O menu em `/` abre a Escavação em `/escavacao` e o Crafting em `/crafting`.
+No Crafting, escolha de 1 a 20 rodadas. Cada rodada tem uma receita, uma paleta de 36 ingredientes e até 10 tentativas válidas.
+Para usar as texturas do Minecraft, selecione o `1.21.11.jar` em **Texturas do Minecraft**. O navegador lê o arquivo localmente.
+
 | Caminho | O que tem |
 |---|---|
 | `public/` | Interface: `index.html`, `style.css`, `game.js` (telas e fluxo), `mine.js` (mina em canvas, partículas, tremor e confete), `audio.js` + `audio.css` (trilha e efeitos sintetizados com Web Audio, botão Som) e `stats.js` (sequência diária, recordes e texto de compartilhamento) |
@@ -27,6 +31,7 @@ Depois de mudar `public/`, `rooms.js` ou `catalog/catalog.json`, rode `npm run b
 | `local.mjs` | Roda o servidor gerado com SQLite em memória |
 | `drizzle/` | Migrações do banco: salas e frequência das respostas |
 | `catalog/` | Banco de perguntas: `generate.mjs` gera `catalog.json`, e `revisao.md` mostra cada pergunta com as respostas por nível |
+| `catalog/crafting.json` | Catálogo de receitas, ingredientes e caminhos das texturas do Minecraft Java 1.21.11 |
 | `.openai/hosting.json` | Projeto de hospedagem no ChatGPT Sites |
 
 ## Som e efeitos
@@ -47,12 +52,16 @@ node catalog/generate.mjs <pasta com os dados do Minecraft Java 1.21.11>
 
 A pasta precisa ter o conteúdo do `client.jar` da versão 1.21.11 extraído (`data/` e `assets/`) e o `pt_br.json` da mesma versão. Os links estão no começo do gerador. Esses arquivos são da Mojang e não ficam no repositório. O gerador confere o catálogo e para com a lista de erros se encontrar algum problema.
 
+## Atualizar o catálogo de Crafting
+
+Use o mesmo diretório extraído do Minecraft Java exigido pelo gerador de perguntas. Inclua nele um `textures.txt` com os caminhos do JAR, gerado com `jar tf 1.21.11.jar`, e rode `node catalog/generate-crafting.mjs <diretório>`.
+
 ## Publicar
 
 O site é publicado no ChatGPT Sites a partir da `main`. Quem publica é o dono do projeto, pedindo a um agente do Codex que rode `npm test` e `npm run build` e publique pelo fluxo de Sites no projeto de `.openai/hosting.json`. Uma mudança no banco entra como um novo arquivo numerado em `drizzle/`.
 
 ## Contribuir
 
-1. Crie uma branch a partir da `main`.
-2. Rode `npm test` e jogue uma partida local com `npm start`.
-3. Abra um pull request para a `main`.
+1. Atualize as referências com `git fetch origin` e crie uma branch nova a partir de `origin/main`.
+2. Rode `npm test` e `npm run build`, depois jogue uma partida local com `npm start`.
+3. Quando for integrar, atualize a `main` local com `git pull --ff-only origin main` antes de fazer o merge da branch.

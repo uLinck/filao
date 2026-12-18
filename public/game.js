@@ -160,7 +160,7 @@ function error(message = "") {
 }
 
 function urlFor(code, field = "sala") {
-  const url = new URL("/", location.href);
+  const url = new URL("/escavacao", location.href);
   if (code) url.searchParams.set(field, code);
   return url;
 }
