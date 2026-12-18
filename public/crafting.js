@@ -78,18 +78,21 @@ function makeTile(tag = "button") {
 const slots = board.map((_, index) => {
   const tile = makeTile();
   tile.addEventListener("pointerdown", event => {
-    if (event.pointerType !== "mouse" || event.button !== 0 || !selected || editingLocked()) return;
-    const eraseOnClick = board[index] === selected;
-    mouseStroke = { pointerId: event.pointerId, item: selected, start: index, eraseOnClick, moved: false, pressed: true };
-    if (!eraseOnClick) place(index, selected);
+    if (event.pointerType !== "mouse" || editingLocked()) return;
+    const erase = event.button === 2;
+    if (!erase && (event.button !== 0 || !selected)) return;
+    const item = erase ? null : selected;
+    const eraseOnClick = !erase && board[index] === item;
+    mouseStroke = { pointerId: event.pointerId, buttonMask: erase ? 2 : 1, item, start: index, eraseOnClick, moved: false, pressed: true };
+    if (board[index] !== item) place(index, item);
   });
   tile.addEventListener("pointerenter", event => {
-    if (!mouseStroke?.pressed || event.pointerId !== mouseStroke.pointerId || !(event.buttons & 1)) return;
+    if (!mouseStroke?.pressed || event.pointerId !== mouseStroke.pointerId || !(event.buttons & mouseStroke.buttonMask)) return;
     mouseStroke.moved = true;
     if (board[index] !== mouseStroke.item) place(index, mouseStroke.item);
   });
   tile.addEventListener("click", event => {
-    if (event.detail > 0 && mouseStroke) {
+    if (event.detail > 0 && mouseStroke?.buttonMask === 1) {
       const { start, eraseOnClick, moved } = mouseStroke;
       mouseStroke = null;
       if (index === start && eraseOnClick && !moved) place(index, null);
