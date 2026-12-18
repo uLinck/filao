@@ -78,6 +78,8 @@ let record = false;
 // Stinger do acerto esperando o fim da escavação; o timer cobre um filao:dug que não chegue.
 let pending = null;
 let pendingTimer = 0;
+// Fim (tempo do AudioContext) do stinger/fanfarra em curso: sequência e conquistas tocam depois dele.
+let after = 0;
 
 const rand = (min, max) => min + Math.random() * (max - min);
 const pick = list => list[Math.floor(Math.random() * list.length)];
@@ -351,12 +353,14 @@ function stinger(name) {
   const degree = brightDegree(chord);
   if (name === "neutro") {
     osc(bus.sfx, at, hz(scaleNote(degree) + 12), 0.5, { type: "triangle", peak: 0.12 * v, filter: ["lowpass", 1400] });
+    after = at + 0.35;
     return duck(0.5);
   }
   const notes = stingerNotes(name, chord);
   const gap = name === "lendaria" ? 0.11 : 0.09;
   notes.forEach((midi, index) => chime(at + index * gap, midi, 0.19 * v));
   const end = at + notes.length * gap;
+  after = end + (({ epica: 0.5, lendaria: 1.1 })[name] ?? 0.2);
   if (name === "epica") shimmer(end, degree);
   if (name === "lendaria") {
     fanfare(end + 0.1, degree);
@@ -442,17 +446,19 @@ const cues = {
   },
   combo({ count }) {
     if (count < 2) return;
-    const at = ctx.currentTime;
+    const at = Math.max(ctx.currentTime, after);
     const note = triadNote(brightDegree(chord), Math.min(7, count + 1)) + 24;
     chime(at, note, 0.08);
     chime(at + 0.06, note + 7, 0.05);
+    after = at + 0.25;
   },
   achievement() {
     const degree = brightDegree(chord);
-    const at = ctx.currentTime + 0.05;
+    const at = Math.max(ctx.currentTime + 0.05, after);
     [0, 2, 4, 5].forEach((index, order) => chime(at + order * 0.08, triadNote(degree, index) + 24, 0.13));
     shimmer(at + 0.32, degree, 7);
-    duck(1.4);
+    duck(at - ctx.currentTime + 1.4);
+    after = at + 0.7;
   },
   reaction() {
     const { p, v } = vary();
@@ -495,6 +501,7 @@ const cues = {
     }
     if (cue === "gentle") [14, 13, 11, 9, 7].forEach((degree, index) => pluck(at + index * 0.22, scaleNote(degree), 0.2 - index * 0.025, bus.sfx));
     duck(cue === "fanfare" ? 2.2 : 1.5);
+    after = at + (cue === "fanfare" ? 1.1 : 0.9);
   }
 };
 
@@ -626,8 +633,12 @@ function init() {
     cue("tick", detail);
   });
   // dig/dug/layer/drop vêm de mine.js; rarity/combo/achievement de game.js; reaction de reactions.js.
-  for (const name of ["answer", "result", "join", "dig", "dug", "rarity", "layer", "drop", "combo", "achievement", "reaction"]) {
+  for (const name of ["answer", "result", "join", "dig", "dug", "rarity", "layer", "drop", "reaction"]) {
     document.addEventListener(`filao:${name}`, ({ detail }) => cue(name, detail));
+  }
+  // game.js dispara combo/achievement antes de dug/finish chegarem aqui: adia um tique para tocar depois do stinger.
+  for (const name of ["combo", "achievement"]) {
+    document.addEventListener(`filao:${name}`, ({ detail }) => setTimeout(cue, 0, name, detail));
   }
   // game.js dispara "record" logo antes de "finish": recorde pessoal ganha fanfarra.
   document.addEventListener("filao:record", () => { record = true; });
