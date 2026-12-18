@@ -28,13 +28,14 @@ export const brightDegree = degree => [2, 3, 6].includes(((degree % 7) + 7) % 7)
 export const STINGERS = Object.freeze({ comum: [0], incomum: [0, 2], rara: [0, 1, 2], epica: [0, 1, 2, 3], lendaria: [0, 1, 2, 3] });
 export const stingerNotes = (rarity, degree = 0) => (STINGERS[rarity] ?? []).map(index => triadNote(brightDegree(degree), index) + 24);
 
-export function resultCue({ kind, blocks = 0, rarity } = {}) {
-  if (kind === "wrong" || kind === "timeout") return { breaks: 0, stinger: kind };
-  return {
-    breaks: blocks > 0 ? Math.min(8, Math.ceil(blocks / 3)) : 0,
-    stinger: kind === "correct" && Object.hasOwn(STINGERS, rarity) ? rarity : "neutro"
-  };
+// Erro e tempo esgotado tocam na hora; acertos esperam a escavação (filao:dug) para o stinger.
+export function resultCue({ kind, rarity } = {}) {
+  if (kind === "wrong" || kind === "timeout") return kind;
+  return kind === "correct" && Object.hasOwn(STINGERS, rarity) ? rarity : "neutro";
 }
+
+// Cada raridade nova alcançada durante a escavação sobe um degrau.
+export const RISES = Object.freeze(["incomum", "rara", "epica", "lendaria"]);
 
 export function finishCue({ mode, depth = 0, won, tie, goal, record } = {}) {
   if (mode === "duel") return !won ? "gentle" : tie ? "tie" : "fanfare";
@@ -74,6 +75,9 @@ let phrase = [];
 let melody = 14;
 let restore = null;
 let record = false;
+// Stinger do acerto esperando o fim da escavação; o timer cobre um filao:dug que não chegue.
+let pending = null;
+let pendingTimer = 0;
 
 const rand = (min, max) => min + Math.random() * (max - min);
 const pick = list => list[Math.floor(Math.random() * list.length)];
@@ -330,13 +334,42 @@ function woodblock(at, freq, peak) {
   noise(bus.sfx, at, 0.015, { peak: peak * 0.4, filter: ["bandpass", freq * 2, 3] });
 }
 
-function breakBlock(at, index) {
+// Quebra de bloco; index sobe o tom aos poucos (tensão conforme cava), level abaixa a dos outros no duelo.
+function breakBlock(at, index, level = 1) {
   const { p, v } = vary();
-  const up = p * 2 ** (index / 24);
+  const up = p * 2 ** (Math.min(index, 24) / 24);
   for (let grain = 0; grain < 3; grain++) {
-    noise(bus.sfx, at + grain * 0.018 + rand(0, 0.008), 0.08, { peak: (0.26 - grain * 0.06) * v, filter: ["bandpass", rand(700, 1500) * up, 1.2] });
+    noise(bus.sfx, at + grain * 0.018 + rand(0, 0.008), 0.08, { peak: (0.26 - grain * 0.06) * v * level, filter: ["bandpass", rand(700, 1500) * up, 1.2] });
   }
-  osc(bus.sfx, at, 120 * up, 0.09, { to: 60, peak: 0.16 * v });
+  osc(bus.sfx, at, 120 * up, 0.09, { to: 60, peak: 0.16 * v * level });
+}
+
+// Stinger final do acerto, tocado quando a escavação do próprio jogador termina.
+function stinger(name) {
+  const at = ctx.currentTime + 0.02;
+  const { v } = vary();
+  const degree = brightDegree(chord);
+  if (name === "neutro") {
+    osc(bus.sfx, at, hz(scaleNote(degree) + 12), 0.5, { type: "triangle", peak: 0.12 * v, filter: ["lowpass", 1400] });
+    return duck(0.5);
+  }
+  const notes = stingerNotes(name, chord);
+  const gap = name === "lendaria" ? 0.11 : 0.09;
+  notes.forEach((midi, index) => chime(at + index * gap, midi, 0.19 * v));
+  const end = at + notes.length * gap;
+  if (name === "epica") shimmer(end, degree);
+  if (name === "lendaria") {
+    fanfare(end + 0.1, degree);
+    osc(bus.sfx, end + 0.52, 90, 1.4, { to: 32, peak: 0.45, attack: 0.005 });
+    noise(bus.sfx, end + 0.52, 0.9, { peak: 0.22, filter: ["lowpass", 300, 0.7, 60] });
+  }
+  duck(end - at + ({ comum: 0.5, incomum: 0.6, rara: 0.7, epica: 1, lendaria: 2.2 })[name]);
+}
+
+function settle() {
+  clearTimeout(pendingTimer);
+  if (pending && sfxOn()) stinger(pending);
+  pending = null;
 }
 
 const cues = {
@@ -357,41 +390,75 @@ const cues = {
     osc(bus.sfx, at, 150 * p, 0.14, { to: 55, peak: 0.28 * v, attack: 0.002 });
   },
   result(detail) {
-    const { breaks, stinger } = resultCue(detail);
+    const name = resultCue(detail);
     const at = ctx.currentTime + 0.02;
-    for (let index = 0; index < breaks; index++) breakBlock(at + index * 0.07, index);
-    const start = at + breaks * 0.07 + (breaks ? 0.08 : 0);
     const { p, v } = vary();
-    if (stinger === "wrong") {
-      osc(bus.sfx, start, 196 * p, 0.32, { type: "triangle", to: 82 * p, peak: 0.26 * v, attack: 0.003 });
-      noise(bus.sfx, start, 0.12, { peak: 0.2 * v, filter: ["lowpass", 500 * p] });
-      osc(bus.sfx, start + 0.13, 147 * p, 0.38, { type: "triangle", to: 62 * p, peak: 0.18 * v });
+    if (name === "wrong") {
+      osc(bus.sfx, at, 196 * p, 0.32, { type: "triangle", to: 82 * p, peak: 0.26 * v, attack: 0.003 });
+      noise(bus.sfx, at, 0.12, { peak: 0.2 * v, filter: ["lowpass", 500 * p] });
+      osc(bus.sfx, at + 0.13, 147 * p, 0.38, { type: "triangle", to: 62 * p, peak: 0.18 * v });
       return duck(0.6);
     }
-    if (stinger === "timeout") {
+    if (name === "timeout") {
       for (const offset of [0, 0.24]) {
         for (const detune of [0, 14]) {
-          osc(bus.sfx, start + offset, 104 * p, 0.17, { type: "sawtooth", detune, peak: 0.11 * v, attack: 0.01, hold: 0.1, filter: ["lowpass", 420, 2] });
+          osc(bus.sfx, at + offset, 104 * p, 0.17, { type: "sawtooth", detune, peak: 0.11 * v, attack: 0.01, hold: 0.1, filter: ["lowpass", 420, 2] });
         }
       }
       return duck(0.7);
     }
+    if (!detail.blocks) return;
+    pending = name;
+    clearTimeout(pendingTimer);
+    pendingTimer = setTimeout(settle, 2500 + detail.blocks * 450);
+  },
+  dig({ self, gained }) {
+    breakBlock(ctx.currentTime, self ? gained - 1 : 0, self ? 1 : 0.35);
+  },
+  dug({ self }) {
+    if (self) settle();
+  },
+  rarity({ rarity }) {
+    const step = RISES.indexOf(rarity) + 1;
+    if (!step) return;
+    const at = ctx.currentTime;
+    const note = triadNote(brightDegree(chord), step + 1) + 24;
+    chime(at, note, 0.12);
+    if (step >= 3) chime(at + 0.07, note + 12, 0.07);
+    duck(0.5);
+  },
+  layer({ self }) {
+    if (!self) return;
     const degree = brightDegree(chord);
-    if (stinger === "neutro") {
-      osc(bus.sfx, start, hz(scaleNote(degree) + 12), 0.5, { type: "triangle", peak: 0.12 * v, filter: ["lowpass", 1400] });
-      return duck(start - at + 0.5);
-    }
-    const notes = stingerNotes(stinger, chord);
-    const gap = stinger === "lendaria" ? 0.11 : 0.09;
-    notes.forEach((midi, index) => chime(start + index * gap, midi, 0.19 * v));
-    const end = start + notes.length * gap;
-    if (stinger === "epica") shimmer(end, degree);
-    if (stinger === "lendaria") {
-      fanfare(end + 0.1, degree);
-      osc(bus.sfx, end + 0.52, 90, 1.4, { to: 32, peak: 0.45, attack: 0.005 });
-      noise(bus.sfx, end + 0.52, 0.9, { peak: 0.22, filter: ["lowpass", 300, 0.7, 60] });
-    }
-    duck(end - at + ({ comum: 0.5, incomum: 0.6, rara: 0.7, epica: 1, lendaria: 2.2 })[stinger]);
+    const at = ctx.currentTime;
+    [2, 3, 4].forEach((index, order) => chime(at + order * 0.1, triadNote(degree, index) + 12, 0.1));
+    shimmer(at + 0.3, degree, 5);
+    duck(1);
+  },
+  drop({ self, ore }) {
+    if (!self || !ore) return;
+    const { p, v } = vary();
+    osc(bus.sfx, ctx.currentTime, 700 * p, 0.07, { to: 1500 * p, peak: 0.1 * v, attack: 0.002 });
+  },
+  combo({ count }) {
+    if (count < 2) return;
+    const at = ctx.currentTime;
+    const note = triadNote(brightDegree(chord), Math.min(7, count + 1)) + 24;
+    chime(at, note, 0.08);
+    chime(at + 0.06, note + 7, 0.05);
+  },
+  achievement() {
+    const degree = brightDegree(chord);
+    const at = ctx.currentTime + 0.05;
+    [0, 2, 4, 5].forEach((index, order) => chime(at + order * 0.08, triadNote(degree, index) + 24, 0.13));
+    shimmer(at + 0.32, degree, 7);
+    duck(1.4);
+  },
+  reaction() {
+    const { p, v } = vary();
+    const at = ctx.currentTime;
+    osc(bus.sfx, at, 520 * p, 0.06, { to: 900 * p, peak: 0.07 * v, attack: 0.002 });
+    osc(bus.sfx, at + 0.06, 780 * p, 0.07, { to: 1300 * p, peak: 0.06 * v, attack: 0.002 });
   },
   tick({ seconds }) {
     const at = ctx.currentTime;
@@ -549,6 +616,8 @@ function init() {
     if (target && !target.disabled && target.id !== "dig") cue("click");
   }, true);
   document.addEventListener("filao:screen", ({ detail }) => {
+    pending = null;
+    clearTimeout(pendingTimer);
     setMood(detail.phase === "question" ? "question" : detail.phase === "reveal" ? "reveal" : "calm");
     if (detail.phase === "question") cue("question");
   });
@@ -556,7 +625,8 @@ function init() {
     if (mood === "question" && detail.seconds <= 10) setMood("urgent");
     cue("tick", detail);
   });
-  for (const name of ["answer", "result", "join"]) {
+  // dig/dug/layer/drop vêm de mine.js; rarity/combo/achievement de game.js; reaction de reactions.js.
+  for (const name of ["answer", "result", "join", "dig", "dug", "rarity", "layer", "drop", "combo", "achievement", "reaction"]) {
     document.addEventListener(`filao:${name}`, ({ detail }) => cue(name, detail));
   }
   // game.js dispara "record" logo antes de "finish": recorde pessoal ganha fanfarra.

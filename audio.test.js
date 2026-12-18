@@ -27,11 +27,11 @@ test("harmonia e stingers ficam na escala e sobem", () => {
 });
 
 test("resultado e fim escolhem o som certo", () => {
-  assert.deepEqual(resultCue({ kind: "correct", blocks: 25, rarity: "lendaria" }), { breaks: 8, stinger: "lendaria" });
-  assert.deepEqual(resultCue({ kind: "correct", blocks: 4, rarity: "comum" }), { breaks: 2, stinger: "comum" });
-  assert.deepEqual(resultCue({ kind: "duplicate", blocks: 6, rarity: "comum" }), { breaks: 2, stinger: "neutro" });
-  assert.deepEqual(resultCue({ kind: "wrong", blocks: 0, rarity: "nenhuma" }), { breaks: 0, stinger: "wrong" });
-  assert.deepEqual(resultCue({ kind: "timeout", blocks: 0, rarity: "nenhuma" }), { breaks: 0, stinger: "timeout" });
+  assert.equal(resultCue({ kind: "correct", blocks: 25, rarity: "lendaria" }), "lendaria");
+  assert.equal(resultCue({ kind: "correct", blocks: 4, rarity: "comum" }), "comum");
+  assert.equal(resultCue({ kind: "duplicate", blocks: 6, rarity: "comum" }), "neutro");
+  assert.equal(resultCue({ kind: "wrong", blocks: 0, rarity: "nenhuma" }), "wrong");
+  assert.equal(resultCue({ kind: "timeout", blocks: 0, rarity: "nenhuma" }), "timeout");
   assert.equal(finishCue({ mode: "duel", won: true, tie: false }), "fanfare");
   assert.equal(finishCue({ mode: "duel", won: true, tie: true }), "tie");
   assert.equal(finishCue({ mode: "duel", won: false, tie: true }), "gentle");
