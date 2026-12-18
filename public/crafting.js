@@ -1,6 +1,6 @@
 import catalog from "./crafting-catalog.js";
 import { MAX_ATTEMPTS, MAX_ROUNDS, recipeLookup } from "./crafting-rules.js";
-import { openTextures } from "./crafting-textures.js";
+import { createCraftIcon } from "./crafting-icons.js";
 
 const $ = selector => document.querySelector(selector);
 const findRecipe = recipeLookup(catalog.recipes);
@@ -26,29 +26,12 @@ let selected = null;
 let feedback = null;
 let roundState;
 let busy = false;
-let textures;
 
 function itemTile(tile, item, mark, empty = "") {
   tile.dataset.mark = mark ?? "";
   tile.replaceChildren();
   if (item) {
-    const icon = document.createElement("span");
-    icon.className = "craft-icon";
-    icon.dataset.item = item;
-    icon.textContent = catalog.names[item].split(" ").filter(word => word.length > 2).slice(0, 2)
-      .map(word => word[0]).join("");
-    icon.style.setProperty("--material-hue", [...item].reduce((hue, char) => (hue * 31 + char.charCodeAt(0)) % 360, 0));
-    icon.setAttribute("aria-hidden", "true");
-    tile.append(icon);
-    const pack = textures;
-    pack?.get(catalog.textures[item])?.then(url => {
-      if (!url || pack !== textures || !icon.isConnected) return;
-      const image = document.createElement("img");
-      image.src = url;
-      image.alt = "";
-      icon.classList.add("craft-icon-textured");
-      icon.replaceChildren(image);
-    });
+    tile.append(createCraftIcon(item));
   } else {
     tile.textContent = empty;
   }
@@ -344,27 +327,6 @@ $("#craft-next").addEventListener("click", () => {
   match.guesses = [];
   saveMatch();
   load();
-});
-
-$("#craft-jar").addEventListener("change", async event => {
-  const input = event.currentTarget;
-  const file = input.files[0];
-  if (!file) return;
-  const report = $("#craft-texture-status");
-  input.disabled = true;
-  report.textContent = "Lendo as texturas…";
-  try {
-    const pack = await openTextures(file, new Set(Object.values(catalog.textures)));
-    textures?.dispose();
-    textures = pack;
-    report.textContent = `${pack.size} texturas carregadas nesta aba.`;
-    if (match && roundState && !play.hidden) renderGame(roundState, status.textContent);
-  } catch (error) {
-    report.textContent = error.message || "Não foi possível ler as texturas.";
-  } finally {
-    input.disabled = false;
-    input.value = "";
-  }
 });
 
 match = restoreMatch();
