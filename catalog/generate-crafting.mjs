@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 // Dados extraídos do cliente oficial Minecraft Java 1.21.11 e pt_br.json da mesma versão.
@@ -7,7 +7,6 @@ if (!input) throw new Error("Uso: node catalog/generate-crafting.mjs <diretório
 const read = filename => JSON.parse(readFileSync(filename, "utf8"));
 const lang = read(join(input, "pt_br.json"));
 const data = join(input, "data", "minecraft");
-const assets = join(input, "assets", "minecraft");
 const strip = name => name.replace(/^minecraft:/, "");
 const tags = new Map();
 const recipes = [];
@@ -102,32 +101,5 @@ const names = Object.fromEntries(items.map(item => {
   return [item, itemVariant ? `${name} (${itemVariant.label})` : name];
 }));
 
-// Só os caminhos são incorporados ao jogo. Os PNGs vêm do JAR carregado localmente pelo jogador.
-const textureFile = path => `assets/minecraft/textures/${strip(path)}.png`;
-const texturePaths = new Set(readFileSync(join(input, "textures.txt"), "utf8").split(/\r?\n/));
-function readAsset(path) { return existsSync(path) ? read(path) : null; }
-function modelTextures(model) {
-  if (!model) return {};
-  const data = readAsset(join(assets, "models", `${strip(model)}.json`));
-  return { ...modelTextures(data?.parent), ...data?.textures };
-}
-function modelName(definition) {
-  if (!definition) return null;
-  return (typeof definition?.model === "string" ? definition.model : null)
-    ?? (definition?.type === "minecraft:special" ? definition.base : null)
-    ?? modelName(definition?.fallback ?? definition?.on_false ?? definition?.default);
-}
-const textures = Object.fromEntries(items.flatMap(item => {
-  const id = variants.get(item)?.id ?? item;
-  const definition = readAsset(join(assets, "items", `${id}.json`));
-  const model = modelName(definition?.model);
-  const modelLayers = modelTextures(model);
-  const candidates = [`item/${id}`, modelLayers.layer0, modelLayers.side, modelLayers.all, modelLayers.front,
-    modelLayers.top, modelLayers.end, modelLayers.block, modelLayers.particle, `block/${id}`, `item/${id}_16`,
-    ...Object.values(modelLayers)];
-  const texture = candidates.filter(Boolean).map(textureFile).find(path => texturePaths.has(path));
-  return texture ? [[item, texture]] : [];
-}));
-
 writeFileSync(new URL("crafting.json", import.meta.url),
-  `{\n  "inputs": ${JSON.stringify(inputs)},\n  "names": ${JSON.stringify(names, null, 2).replaceAll("\n", "\n  ")},\n  "textures": ${JSON.stringify(textures, null, 2).replaceAll("\n", "\n  ")},\n  "recipes": [\n    ${recipes.map(recipe => JSON.stringify(recipe)).join(",\n    ")}\n  ]\n}\n`);
+  `{\n  "inputs": ${JSON.stringify(inputs)},\n  "names": ${JSON.stringify(names, null, 2).replaceAll("\n", "\n  ")},\n  "recipes": [\n    ${recipes.map(recipe => JSON.stringify(recipe)).join(",\n    ")}\n  ]\n}\n`);

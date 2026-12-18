@@ -20,7 +20,7 @@ Depois de mudar `public/`, `rooms.js` ou `catalog/catalog.json`, rode `npm run b
 
 O menu em `/` abre a Escavação em `/escavacao` e o Crafting em `/crafting`.
 No Crafting, escolha de 1 a 20 rodadas. Cada rodada tem uma receita, uma paleta de 36 ingredientes e até 10 tentativas válidas.
-Para usar as texturas do Minecraft, selecione o `1.21.11.jar` em **Texturas do Minecraft**. O navegador lê o arquivo localmente.
+Os ícones em pixel art são desenhados pelo jogo e aparecem ao abrir a bancada.
 
 | Caminho | O que tem |
 |---|---|
@@ -31,7 +31,7 @@ Para usar as texturas do Minecraft, selecione o `1.21.11.jar` em **Texturas do M
 | `local.mjs` | Roda o servidor gerado com SQLite em memória |
 | `drizzle/` | Migrações do banco: salas e frequência das respostas |
 | `catalog/` | Banco de perguntas: `generate.mjs` gera `catalog.json`, e `revisao.md` mostra cada pergunta com as respostas por nível |
-| `catalog/crafting.json` | Catálogo de receitas, ingredientes e caminhos das texturas do Minecraft Java 1.21.11 |
+| `catalog/crafting.json` | Catálogo de receitas e ingredientes do Minecraft Java 1.21.11 |
 | `.openai/hosting.json` | Projeto de hospedagem no ChatGPT Sites |
 
 ## Som e efeitos
@@ -54,7 +54,7 @@ A pasta precisa ter o conteúdo do `client.jar` da versão 1.21.11 extraído (`d
 
 ## Atualizar o catálogo de Crafting
 
-Use o mesmo diretório extraído do Minecraft Java exigido pelo gerador de perguntas. Inclua nele um `textures.txt` com os caminhos do JAR, gerado com `jar tf 1.21.11.jar`, e rode `node catalog/generate-crafting.mjs <diretório>`.
+Use o mesmo diretório extraído do Minecraft Java exigido pelo gerador de perguntas e rode `node catalog/generate-crafting.mjs <diretório>`.
 
 ## Publicar
 

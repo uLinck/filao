@@ -25,7 +25,7 @@ const files = {
   "/crafting.css": ["public/crafting.css", "text/css"],
   "/crafting.js": ["public/crafting.js", "text/javascript"],
   "/crafting-rules.js": ["public/crafting-rules.js", "text/javascript"],
-  "/crafting-textures.js": ["public/crafting-textures.js", "text/javascript"],
+  "/crafting-icons.js": ["public/crafting-icons.js", "text/javascript"],
   "/style.css": ["public/style.css", "text/css"],
   "/game.js": ["public/game.js", "text/javascript"],
   "/mine.js": ["public/mine.js", "text/javascript"],
