@@ -58,6 +58,10 @@
           <h1 class="title compact" id="mode-heading">Escavação do dia</h1>
           <p id="mode-description">Perguntas de Minecraft. Quanto menos óbvia a resposta, mais blocos você cava.</p>
           <ul id="home-stats" class="rule-chips stats-chips" aria-label="Suas marcas" hidden></ul>
+          <div class="home-extras">
+            <p id="daily-countdown" class="countdown" hidden></p>
+            <button id="achievements-open" class="trophy-chip" type="button" aria-haspopup="dialog"></button>
+          </div>
           <section id="intro" class="intro-card" aria-labelledby="intro-title" hidden>
             <div class="intro-top">
               <h2 id="intro-title">Como funciona</h2>
@@ -113,9 +117,19 @@
     <p class="game-version">Perguntas baseadas no Minecraft Java <span data-game-version>1.21.11</span>.</p>
   </dialog>
 
+  <dialog id="achievements" aria-labelledby="achievements-title">
+    <div class="dialog-top">
+      <h2 id="achievements-title">Conquistas</h2>
+      <form method="dialog"><button class="outline-button" aria-label="Fechar conquistas">Fechar</button></form>
+    </div>
+    <p class="achievements-count" id="achievements-count"></p>
+    <ul class="achievement-list" id="achievement-list"></ul>
+  </dialog>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
   <template id="miner-template">
     <div class="miner-card">
-      <div class="miner-name"><i aria-hidden="true"></i><span class="player-name"></span><span class="miner-self" hidden>(você)</span></div>
+      <div class="miner-name"><i aria-hidden="true"></i><span class="player-name"></span><span class="miner-self" hidden>(você)</span><span class="miner-lead" hidden><span>Liderando</span></span></div>
       <div class="depth"><strong></strong> <span>blocos</span><span class="altitude"></span></div>
     </div>
   </template>
@@ -194,6 +208,10 @@
       <span class="category" data-category></span>
     </div>
     <h1 class="question" data-heading tabindex="-1"></h1>
+    <div class="round-progress">
+      <ol class="round-track" data-track aria-hidden="true"></ol>
+      <span class="combo" data-combo hidden></span>
+    </div>
     <div class="timer-line">
       <progress id="time-bar" max="30" value="30" aria-label="Tempo restante"></progress>
       <div class="timer" aria-hidden="true"><span id="seconds">30</span><small>s</small></div>
@@ -212,13 +230,16 @@
     </form>
     <p id="answer-status" class="answer-status" role="status" hidden></p>
     <div id="reveal" class="reveal" hidden>
-      <h2 class="section-title">Respostas da rodada</h2>
-      <ul class="outcomes" id="outcomes"></ul>
-      <div class="answer-insights" id="insights">
-        <div><h3 id="common-heading">Mais escolhidas</h3><ul id="common-answers"></ul></div>
-        <div><h3 id="rare-heading">Pouco lembradas</h3><ul id="rare-answers"></ul></div>
+      <p id="dig-status" class="dig-status" role="status" hidden>Cavando…</p>
+      <div id="reveal-details">
+        <h2 class="section-title">Respostas da rodada</h2>
+        <ul class="outcomes" id="outcomes"></ul>
+        <div class="answer-insights" id="insights">
+          <div><h3 id="common-heading">Mais escolhidas</h3><ul id="common-answers"></ul></div>
+          <div><h3 id="rare-heading">Pouco lembradas</h3><ul id="rare-answers"></ul></div>
+        </div>
+        <p class="examples" id="examples"></p>
       </div>
-      <p class="examples" id="examples"></p>
       <button type="button" class="primary-button" id="continue">Próxima rodada</button>
       <p class="reveal-timer" id="reveal-timer" hidden></p>
     </div>
@@ -231,6 +252,11 @@
     <p data-description></p>
     <ul id="finish-stats" class="rule-chips stats-chips" aria-label="Suas marcas" hidden></ul>
     <ol class="ranking" id="final-depths"></ol>
+    <section id="finish-achievements" class="finish-achievements" aria-labelledby="finish-achievements-title" hidden>
+      <h2 class="section-title" id="finish-achievements-title">Conquistas desta partida</h2>
+      <ul class="achievement-list compact"></ul>
+    </section>
+    <p id="finish-items" class="finish-items" hidden></p>
     <div class="finish-actions">
       <button type="button" class="primary-button" id="rematch">Jogar de novo</button>
       <button type="button" class="outline-button" id="adjust" hidden>Ajustar partida</button>
