@@ -76,6 +76,7 @@
 .craft-table-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
 .craft-board { display: grid; grid-template-columns: auto auto minmax(65px, 110px); align-items: center; justify-content: center; gap: clamp(8px, 3vw, 24px); }
 .craft-grid { display: grid; grid-template-columns: repeat(3, clamp(42px, 11vw, 62px)); gap: 4px; }
+#craft-grid { user-select: none; }
 .craft-arrow { color: #be9671; font: 1.6rem/1 system-ui, sans-serif; }
 .craft-output { display: grid; justify-items: center; grid-template-rows: auto 2.7em; gap: 4px; text-align: center; font-size: .875rem; line-height: 1.2; }
 .craft-slot {

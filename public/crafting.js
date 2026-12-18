@@ -26,9 +26,14 @@ let selected = null;
 let feedback = null;
 let roundState;
 let busy = false;
+let mouseStroke = null;
 
 function itemTile(tile, item, mark, empty = "") {
-  tile.dataset.mark = mark ?? "";
+  const name = item ?? "";
+  const hint = mark ?? "";
+  if (tile.dataset.item === name && tile.dataset.mark === hint && (item || tile.textContent === empty)) return;
+  tile.dataset.item = name;
+  tile.dataset.mark = hint;
   tile.replaceChildren();
   if (item) {
     tile.append(createCraftIcon(item));
@@ -58,7 +63,24 @@ function makeTile(tag = "button") {
 
 const slots = board.map((_, index) => {
   const tile = makeTile();
-  tile.addEventListener("click", () => {
+  tile.addEventListener("pointerdown", event => {
+    if (event.pointerType !== "mouse" || event.button !== 0 || !selected || busy || roundState?.finished) return;
+    const eraseOnClick = board[index] === selected;
+    mouseStroke = { pointerId: event.pointerId, item: selected, start: index, eraseOnClick, moved: false, pressed: true };
+    if (!eraseOnClick) place(index, selected);
+  });
+  tile.addEventListener("pointerenter", event => {
+    if (!mouseStroke?.pressed || event.pointerId !== mouseStroke.pointerId || !(event.buttons & 1)) return;
+    mouseStroke.moved = true;
+    if (board[index] !== mouseStroke.item) place(index, mouseStroke.item);
+  });
+  tile.addEventListener("click", event => {
+    if (event.detail > 0 && mouseStroke) {
+      const { start, eraseOnClick, moved } = mouseStroke;
+      mouseStroke = null;
+      if (index === start && eraseOnClick && !moved) place(index, null);
+      return;
+    }
     if (selected || board[index]) place(index, board[index] === selected ? null : selected);
     else status.textContent = "Escolha um ingrediente da paleta primeiro.";
   });
@@ -75,6 +97,14 @@ const slots = board.map((_, index) => {
   grid.append(tile);
   return tile;
 });
+
+document.addEventListener("pointerdown", () => { mouseStroke = null; }, { capture: true });
+window.addEventListener("pointerup", event => {
+  if (event.pointerId === mouseStroke?.pointerId) mouseStroke.pressed = false;
+});
+window.addEventListener("pointercancel", () => { mouseStroke = null; });
+window.addEventListener("blur", () => { mouseStroke = null; });
+grid.addEventListener("dragstart", event => event.preventDefault());
 
 function showPalette(items) {
   palette.clear();
@@ -101,7 +131,7 @@ function renderSelection() {
     tile.disabled = busy;
   }
   $("#craft-selection").textContent = selected
-    ? `${catalog.names[selected]} · escolha uma casa da mesa.`
+    ? `${catalog.names[selected]} · clique ou arraste pela mesa.`
     : "Escolha um item e coloque na mesa.";
 }
 
@@ -124,14 +154,14 @@ function renderBoard() {
     : "Resultado";
   clear.disabled = busy || !board.some(Boolean);
   renderSelection();
+  return recipe;
 }
 
 function place(index, item) {
   if (busy || roundState?.finished) return;
   board[index] = item;
   feedback = null;
-  status.textContent = findRecipe(board) ? "Clique no resultado ou pressione Enter para testar." : "";
-  renderBoard();
+  status.textContent = renderBoard() ? "Clique no resultado ou pressione Enter para testar." : "";
 }
 
 function renderHistory(attempts) {
