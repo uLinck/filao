@@ -33,6 +33,8 @@ Depois de mudar `public/`, `rooms.js` ou `catalog/catalog.json`, rode `npm run b
 
 `game.js` avisa o resto da página por eventos em `document`: `filao:screen` (troca de tela), `filao:answer`, `filao:result` (resultado da rodada, com raridade), `filao:tick` (cada segundo da pergunta), `filao:finish`, `filao:record` (recorde pessoal) e `filao:join` (alguém entrou na sala). `audio.js` e `mine.js` só escutam esses eventos, então dá para mexer no som ou nos efeitos sem tocar na lógica do jogo.
 
+A escavação é bloco a bloco: `mine.js` racha e quebra um bloco por vez e avisa com `filao:dig` (cada bloco), `filao:dug` (fim da escavação de um jogador), `filao:layer` (camada nova) e `filao:drop` (item que caiu). A revelação em `game.js` e o som esperam esses eventos. O ritmo fica em `blockTime()`, no topo de `mine.js`. `game.js` também emite `filao:rarity`, `filao:combo` e `filao:achievement`, e `reactions.js` emite `filao:reaction` (emojis no duelo).
+
 A trilha é original e gerada na hora (ré dórico, sem arquivos de áudio). O som só começa depois do primeiro toque na página, como os navegadores exigem; a tecla M liga e desliga tudo. Animações respeitam o "reduzir movimento" do sistema.
 
 ## Perguntas e raridade

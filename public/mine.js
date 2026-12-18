@@ -8,35 +8,88 @@ const colors = ["#b9ed79", "#8ee8ef", "#ffca8a", "#dbb7ff"];
 const confettiColors = [...colors, "#ffb184", "#f1ce80", "#fff5de"];
 // Trauma do tremor por raridade: o deslocamento usa trauma², então o comum treme pouco e o lendário forte.
 const rattle = { comum: .35, incomum: .45, rara: .6, epica: .8, lendaria: 1 };
-const terrain = [
-  { from: 0, name: "Superfície", rock: ["#684837", "#75513d", "#80573e", "#5a3a30"], ore: "#dfad78" },
-  { from: 6, name: "Cascalho", rock: ["#635448", "#6b5d4d", "#756555", "#51443e"], ore: "#e1bb75" },
-  { from: 19, name: "Pedra", rock: ["#4f5550", "#5a6059", "#626762", "#404945"], ore: "#a0d599" },
-  { from: 45, name: "Ardósia", rock: ["#404852", "#46515a", "#515d66", "#343c46"], ore: "#82cfba" },
-  { from: 82, name: "Basalto", rock: ["#464052", "#4d465a", "#574d62", "#393447"], ore: "#bf9be4" },
-  { from: 120, name: "Magma", rock: ["#53383a", "#603d3e", "#6a4746", "#462c33"], ore: "#f0a073" }
-];
 
-const blockHeight = 14;
-const blockWidth = 22;
+const TEX = 8; // texels por lado de cada bloco
+const blockHeight = 16; // maior tamanho de um bloco na tela, em px do canvas
+const MAX_GAIN = 25; // nenhuma rodada cava mais que isso: um salto maior é recarga, não escavação
+const FALL = 90; // ms da queda curta depois de quebrar um bloco
+const STAGES = 5; // golpes (e estágios de rachadura) por bloco
+const SLOTS = 9;
+const IDLE_MS = 66; // mina parada: ~15 quadros por segundo
+
+// Ritmo da escavação, em ms por bloco: os primeiros racham devagar e o ritmo acelera.
+// 3 blocos ≈ 1,1 s; 25 blocos ≈ 5,8 s. Ajuste aqui.
+function blockTime(index) {
+  return 170 + 230 * .85 ** index;
+}
+
+// Blocos e minérios com paleta própria (arte original, gerada por código).
+const BLOCKS = {
+  grama: { label: "Terra", item: "terra", palette: ["#6b4a33", "#7a5538", "#5e402c", "#86603f"], top: ["#5f9a3a", "#6fae44", "#538a33", "#7cbd4c"] },
+  terra: { label: "Terra", palette: ["#6b4a33", "#7a5538", "#5e402c", "#86603f"] },
+  cascalho: { label: "Cascalho", palette: ["#7d756e", "#6a625c", "#8c847b", "#57504b", "#9a8f86"] },
+  pedra: { label: "Pedra", palette: ["#7b7b7b", "#868686", "#707070", "#8f8f8f", "#686868"] },
+  ardosia: { label: "Ardósia", palette: ["#4b4f58", "#53575f", "#43464e", "#5c606a"], vein: "#34373d" },
+  basalto: { label: "Basalto", palette: ["#4d4955", "#57525f", "#45414c", "#605a68"], vein: "#38353f" },
+  magma: { label: "Bloco de magma", palette: ["#5a2a22", "#6b3024", "#4c231d", "#612c22"], glow: ["#ff8a2a", "#ffb347"] }
+};
+const ORES = {
+  carvao: { label: "Carvão", color: "#2c2c2c", light: "#575757", dark: "#151515", shape: "lump" },
+  ferro: { label: "Ferro bruto", color: "#d6ab8c", light: "#f3d7c2", dark: "#9c7358", shape: "lump" },
+  cobre: { label: "Cobre bruto", color: "#d0744a", light: "#f3a77d", dark: "#8c4426", shape: "lump" },
+  ouro: { label: "Ouro bruto", color: "#efc531", light: "#fff2a1", dark: "#a8820f", shape: "lump" },
+  redstone: { label: "Redstone", color: "#d1201f", light: "#ff6a5a", dark: "#7c0d0d", shape: "dust" },
+  lapis: { label: "Lápis-lazúli", color: "#2c50c0", light: "#7092f2", dark: "#182d77", shape: "gem" },
+  diamante: { label: "Diamante", color: "#4fe0d8", light: "#d0fffb", dark: "#1f8f8a", shape: "gem" },
+  esmeralda: { label: "Esmeralda", color: "#2fc761", light: "#a9f6c0", dark: "#16773a", shape: "gem" }
+};
+const SHAPES = {
+  lump: ["........", "..##....", ".####.#.", ".#####..", "..#####.", ".######.", "..####..", "........"],
+  gem: ["...##...", "..####..", ".######.", "########", ".######.", "..####..", "...##...", "........"],
+  dust: ["........", "...#....", ".#.##.#.", "..####..", ".######.", "..#.##..", "....#...", "........"]
+};
+const terrain = [
+  { from: 0, name: "Superfície", block: "terra", ores: [] },
+  { from: 6, name: "Cascalho", block: "cascalho", ores: [["carvao", .08], ["ferro", .04]] },
+  { from: 19, name: "Pedra", block: "pedra", ores: [["carvao", .08], ["ferro", .06], ["cobre", .06]] },
+  { from: 45, name: "Ardósia", block: "ardosia", ores: [["ferro", .04], ["ouro", .05], ["redstone", .05], ["lapis", .05]] },
+  { from: 82, name: "Basalto", block: "basalto", ores: [["ouro", .05], ["redstone", .03], ["diamante", .05], ["esmeralda", .03]] },
+  { from: 120, name: "Magma", block: "magma", ores: [["ouro", .06], ["diamante", .07]] }
+];
+// Rachadura original: os texels aparecem nesta ordem, um trecho a cada golpe.
+const CRACK = [[3, 3], [4, 4], [4, 3], [2, 2], [5, 5], [1, 2], [6, 5], [2, 1], [6, 6], [5, 2], [6, 1], [1, 5], [2, 6],
+  [0, 1], [7, 7], [3, 6], [6, 2], [1, 6], [0, 6], [7, 0], [4, 7], [3, 0], [7, 4], [0, 3], [5, 7], [2, 4]];
 
 let width = canvas.width;
 let height = canvas.height;
 let overlayBottom = 0;
 let drawn = [0];
 let targets = [0];
+let jobs = [];
 let solo = true;
 let guides = false;
 let tags = false;
 let player = 0;
+let initialized = false;
 let frame = 0;
+let idleTimer = 0;
 let previousTime = 0;
-let particles = [];
-let debris = [];
+let cam = null;
 let trauma = 0;
 let swingAt = -Infinity;
 let swingHit = true;
 let confettiLayer = null;
+let lastResult = null;
+let moods = [];
+let banner = null;
+const particles = [];
+const flyers = [];
+const breaks = [];
+const inventory = [];
+const tiles = new Map();
+const icons = new Map();
+const patterns = [];
+const patternMatrix = new DOMMatrix();
 
 function rect(x, y, w, h, color) {
   if (w <= 0 || h <= 0) return;
@@ -47,9 +100,18 @@ function rect(x, y, w, h, color) {
 }
 
 function random(x, y) {
-  const result = Math.imul(x + 109, 0x27d4eb2d) ^ Math.imul(y + 307, 0x9e3779b1);
-  return ((result ^ (result >>> 15)) >>> 0) / 4294967296;
+  // Mistura completa (estilo murmur): sem ela, minérios vizinhos formavam fileiras repetidas.
+  let hash = Math.imul(x | 0, 0x27d4eb2d) ^ Math.imul((y | 0) + 0x165667b1, 0x9e3779b1);
+  hash = Math.imul(hash ^ (hash >>> 15), 0x85ebca6b);
+  hash = Math.imul(hash ^ (hash >>> 13), 0xc2b2ae35);
+  return ((hash ^ (hash >>> 16)) >>> 0) / 4294967296;
 }
+
+function emit(name, detail) {
+  document.dispatchEvent(new CustomEvent(`filao:${name}`, { detail }));
+}
+
+const isSelf = seat => solo ? seat === 0 : seat === player;
 
 function stratum(depth) {
   for (let index = terrain.length - 1; index > 0; index--) {
@@ -62,6 +124,114 @@ export function layerName(depth) {
   return stratum(depth).name;
 }
 
+// ---------------------------------------------------------------- texturas
+function makeCanvas(w, h = w) {
+  const element = document.createElement("canvas");
+  element.width = w;
+  element.height = h;
+  return element;
+}
+
+function texel(block, x, y, seed) {
+  const { palette, top, vein, glow } = BLOCKS[block];
+  const noise = random(x + seed * 17, y + seed * 29);
+  if (top && (y < 2 || (y === 2 && random(x + seed, 5) > .45))) return top[Math.floor(noise * top.length)];
+  if (block === "ardosia" && y % 3 === 1 && random(x + seed * 3, y) < .55) return vein;
+  if (block === "basalto" && (x + (seed & 1)) % 3 === 0) return vein;
+  if (glow && (x + y + seed) % 4 === 0 && noise > .3) return glow[noise > .8 ? 1 : 0];
+  if ((block === "terra" || block === "grama") && noise > .95) return "#9a7a5a";
+  if (block === "pedra" && noise < .07) return "#5c5c5c";
+  return palette[Math.floor(noise * palette.length)];
+}
+
+function paintBlock(paint, block, seed, ox = 0, oy = 0) {
+  for (let y = 0; y < TEX; y++) {
+    for (let x = 0; x < TEX; x++) {
+      paint.fillStyle = texel(block, x, y, seed);
+      paint.fillRect(ox + x, oy + y, 1, 1);
+    }
+  }
+}
+
+function tile(block, ore, variant) {
+  const key = `${block}|${ore ?? ""}|${variant}`;
+  let image = tiles.get(key);
+  if (image) return image;
+  image = makeCanvas(TEX);
+  const paint = image.getContext("2d");
+  paintBlock(paint, block, variant);
+  if (ore) {
+    const { color, light, dark } = ORES[ore];
+    const seed = ore.length * 31 + variant * 7;
+    for (let cluster = 0; cluster < 3; cluster++) {
+      const x = 1 + Math.floor(random(seed + cluster * 7, 91) * 5);
+      const y = 1 + Math.floor(random(seed + cluster * 11, 37) * 5);
+      for (const [dx, dy, tint] of [[0, 0, light], [1, 0, color], [0, 1, color], [1, 1, dark]]) {
+        paint.fillStyle = tint;
+        paint.fillRect(x + dx, y + dy, 1, 1);
+      }
+    }
+  }
+  tiles.set(key, image);
+  return image;
+}
+
+// Fundo de cada camada: um padrão de 4×4 blocos com variações, pintado de uma vez por faixa.
+function layerPattern(index) {
+  if (patterns[index]) return patterns[index];
+  const sheet = makeCanvas(TEX * 4);
+  const paint = sheet.getContext("2d");
+  for (let row = 0; row < 4; row++) {
+    for (let col = 0; col < 4; col++) paintBlock(paint, terrain[index].block, row * 4 + col, col * TEX, row * TEX);
+  }
+  return (patterns[index] = ctx.createPattern(sheet, "repeat"));
+}
+
+function icon(item) {
+  let image = icons.get(item);
+  if (image) return image;
+  const ore = ORES[item];
+  if (!ore) image = tile(item, null, 0);
+  else {
+    image = makeCanvas(TEX);
+    const paint = image.getContext("2d");
+    const shape = SHAPES[ore.shape];
+    const empty = (x, y) => shape[y]?.[x] !== "#";
+    for (let y = 0; y < TEX; y++) {
+      for (let x = 0; x < TEX; x++) {
+        if (empty(x, y)) continue;
+        paint.fillStyle = empty(x, y - 1) || empty(x - 1, y) ? ore.light : empty(x, y + 1) || empty(x + 1, y) ? ore.dark : ore.color;
+        paint.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+  icons.set(item, image);
+  return image;
+}
+
+// O que existe na coluna de cada minerador, por profundidade: estável entre partidas e recargas.
+function laneBlock(seat, depth) {
+  const layer = stratum(depth);
+  let roll = random(seat * 31 + 7, depth * 3 + 11);
+  for (const [ore, chance] of layer.ores) {
+    if ((roll -= chance) < 0) return { block: layer.block, ore, item: ore, label: ORES[ore].label };
+  }
+  const block = depth === 0 ? "grama" : layer.block;
+  return { block, ore: null, item: BLOCKS[block].item ?? block, label: BLOCKS[block].label };
+}
+
+function blockImage(info, depth, seat) {
+  return tile(info.block, info.ore, Math.floor(random(seat + 3, depth) * 4));
+}
+
+function drawTileSpan(image, x, y, span, size) {
+  for (let offset = 0; offset < span; offset += size) {
+    const part = Math.min(size, span - offset);
+    ctx.drawImage(image, 0, 0, TEX * part / size, TEX, Math.floor(x + offset), Math.floor(y), Math.ceil(part), Math.ceil(size));
+  }
+}
+
+// ---------------------------------------------------------------- cenário
 function mountain(surface, silhouette, tint) {
   for (let x = 0; x < width; x += 8) {
     const point = x * (silhouette.length - 1) / width;
@@ -80,34 +250,37 @@ function cloud(x, y, size, light) {
 }
 
 function tree(x, surface, size) {
-  rect(x - 2, surface - size * 4, 5, size * 4, "#4d3e35");
+  rect(x - 2, surface - size * 4, 5, size * 4, "#5b4430");
   for (let tier = 0; tier < 4; tier++) {
     const spread = (tier + 1) * size * .65;
     const y = surface - size * (6 - tier);
-    rect(x - spread, y, spread * 2 + 1, size + 1, "#304e43");
-    rect(x - spread, y, spread + 1, size - 1, "#42705a");
+    rect(x - spread, y, spread * 2 + 1, size + 1, "#2f5e2a");
+    rect(x - spread, y, spread + 1, size - 1, "#3f7a35");
   }
 }
 
-function drawSky(surface) {
+function drawSky(surface, time) {
   if (surface < 0) return;
   const sky = ctx.createLinearGradient(0, surface - height * .7, 0, surface);
-  sky.addColorStop(0, "#4d8094");
-  sky.addColorStop(.65, "#8fb8b9");
-  sky.addColorStop(1, "#ddc696");
+  sky.addColorStop(0, "#5f95c9");
+  sky.addColorStop(.7, "#9cc6e4");
+  sky.addColorStop(1, "#d9e9d0");
   rect(0, 0, width, surface, sky);
 
   const sunX = Math.floor(width * .19);
   const sunY = surface - height * .48;
-  rect(sunX + 4, sunY, 20, 28, "#f7dda0");
-  rect(sunX, sunY + 4, 28, 20, "#f7dda0");
-  rect(sunX + 4, sunY + 2, 20, 4, "#fff0c2");
+  rect(sunX, sunY, 26, 26, "#fff3b0");
+  rect(sunX + 4, sunY + 4, 18, 18, "#fffbe0");
 
-  cloud(width * .65, surface - height * .47, 57, "#d4ddd0");
-  cloud(width * .34, surface - height * .37, 44, "#c3d3c7");
-  cloud(width * .10, surface - height * .30, 39, "#d9d9bf");
-  mountain(surface, [77, 127, 106, 53, 91, 114, 85, 129, 72], "#6c878d");
-  mountain(surface, [46, 62, 29, 55, 43, 22, 46, 71, 40], "#476d67");
+  // Nuvens quadradas andando devagar (paradas com movimento reduzido).
+  const drift = motion.matches ? 0 : time / 1000;
+  const lap = width + 140;
+  [[.65, .47, 57, 6], [.34, .37, 44, 4], [.10, .30, 39, 5]].forEach(([at, rise, size, speed]) => {
+    const x = ((at * width + drift * speed) % lap + lap) % lap - 70;
+    cloud(x, surface - height * rise, size, "#f4f6f2");
+  });
+  mountain(surface, [77, 127, 106, 53, 91, 114, 85, 129, 72], "#7c9aa8");
+  mountain(surface, [46, 62, 29, 55, 43, 22, 46, 71, 40], "#56805f");
 
   tree(width * .06, surface, 8);
   tree(width * .15, surface, 6);
@@ -117,39 +290,6 @@ function drawSky(surface) {
   tree(width * .96, surface, 6);
 }
 
-function mineral(x, y, tint) {
-  rect(x + 2, y, 4, 3, tint);
-  rect(x, y + 3, 7, 4, tint);
-  rect(x + 2, y + 1, 2, 3, "#fff2be");
-  rect(x + 7, y + 7, 3, 2, tint);
-  rect(x - 3, y + 8, 2, 2, tint);
-}
-
-function drawEarth(surface, scale) {
-  const firstRow = Math.max(0, Math.floor(-surface / blockHeight));
-  const lastRow = Math.ceil((height - surface) / blockHeight);
-  for (let row = firstRow; row < lastRow; row++) {
-    const top = surface + row * blockHeight;
-    const offset = row % 2 ? blockWidth / 2 : 0;
-    for (let col = -1; col * blockWidth + offset < width; col++) {
-      const x = col * blockWidth + offset;
-      const { rock, ore } = stratum((row * blockHeight) / scale + 2 * random(col, 4));
-      const texture = random(col, row);
-      rect(x, top, blockWidth, blockHeight, rock[Math.floor(texture * rock.length)]);
-      rect(x, top + blockHeight - 1, blockWidth, 1, rock[3]);
-      if (texture > .27) rect(x + 2, top + 2, 8, 1, rock[2]);
-      if (texture < .72) rect(x + 12, top + 8, 5, 2, rock[3]);
-      if (texture > .93) mineral(x + 8, top + 3, ore);
-    }
-  }
-  if (surface < 0) return;
-  for (let x = 0; x < width; x += 8) {
-    const grass = random(x, 1);
-    rect(x, surface - 3, 8, 5, grass > .55 ? "#91aa5c" : "#6f9254");
-    if (grass > .8) rect(x + 2, surface - 7, 2, 5, "#b6c870");
-  }
-}
-
 function glow(x, y, radius, color) {
   const light = ctx.createRadialGradient(x, y, 0, x, y, radius);
   light.addColorStop(0, color);
@@ -157,66 +297,127 @@ function glow(x, y, radius, color) {
   rect(x - radius, y - radius, radius * 2, radius * 2, light);
 }
 
-function drawGallery(x, floor, direction, span, laneWidth) {
-  const left = direction < 0 ? x - laneWidth / 2 - span : x + laneWidth / 2;
-  const outer = direction < 0 ? left : left + span - 6;
-  rect(left, floor - 21, span, 21, "#202824");
-  rect(left, floor - 24, span - 2, 4, "#252d27");
-  rect(left, floor - 3, span, 3, "#393c31");
-  rect(outer, floor - 20, 6, 17, "#333831");
-  const beam = direction < 0 ? left + span - 11 : left + 7;
-  rect(beam, floor - 22, 4, 19, "#745842");
-  rect(beam - 3, floor - 22, 10, 3, "#8b6c4c");
-  glow(beam + 2, floor - 13, 16, "#f5ae5570");
-  rect(beam + 1, floor - 15, 3, 5, "#ffdb8a");
+function drawLava(x, y, size, time, seed) {
+  const wave = Math.sin(time / 260 + seed);
+  rect(x, y, size, size, "#c8481a");
+  rect(x, y + size * .2, size, size * .25, wave > 0 ? "#ff8a2a" : "#f06a1e");
+  rect(x + size * .5, y + size * .6, size * .4, size * .2, wave > .4 ? "#ffd166" : "#ff9a35");
+  glow(x + size / 2, y + size / 2, size * 1.6, "#ff7a2a40");
 }
 
-function drawLane(x, depth, surface, scale, index, spacing) {
-  const laneWidth = Math.min(56, spacing - 14);
-  const end = surface + depth * scale;
-  const left = x - laneWidth / 2;
-  const opening = surface - 1;
-  if (depth > 0) {
-    const galleryStep = 12 * Math.max(1, Math.ceil(32 / (scale * 12)));
-    const firstGallery = Math.max(galleryStep, Math.ceil((-surface - 6) / (scale * galleryStep)) * galleryStep);
-    for (let level = firstGallery; level <= depth; level += galleryStep) {
-      const floor = surface + level * scale;
-      if (floor - 24 > height) break;
-      const direction = (level / galleryStep + index) % 2 ? -1 : 1;
-      const neighbor = index + direction;
-      const edgeDistance = direction < 0 ? x : width - x;
-      const available = neighbor >= 0 && neighbor < drawn.length
-        ? spacing - laneWidth - 4 : edgeDistance - laneWidth / 2 - 4;
-      const span = Math.min(available, 37 + Math.round(random(index, level) * 43));
-      if (span >= 18) drawGallery(x, floor, direction, span, laneWidth);
+function drawEarth(surface, scale, time) {
+  const k = scale / TEX;
+  patternMatrix.a = k;
+  patternMatrix.d = k;
+  patternMatrix.e = 0;
+  patternMatrix.f = Math.round(surface);
+  terrain.forEach((layer, index) => {
+    const top = Math.max(0, surface + layer.from * scale);
+    const end = Math.min(height, index + 1 < terrain.length ? surface + terrain[index + 1].from * scale : height);
+    if (end <= top) return;
+    const pattern = layerPattern(index);
+    pattern.setTransform(patternMatrix);
+    ctx.fillStyle = pattern;
+    ctx.fillRect(0, Math.floor(top), width, Math.ceil(end - top));
+  });
+  if (scale < 5) return;
+
+  const cols = Math.ceil(width / scale);
+  const firstRow = Math.max(0, Math.floor(-surface / scale));
+  const lastRow = Math.ceil((height - surface) / scale);
+  if (firstRow === 0) {
+    for (let col = 0; col < cols; col++) ctx.drawImage(tile("grama", null, col % 4), col * scale, Math.round(surface), scale, scale);
+  }
+  // Fronteiras irregulares entre camadas, como blocos que avançam um no outro.
+  for (let index = 1; index < terrain.length; index++) {
+    const row = terrain[index].from;
+    if (row < firstRow - 1 || row > lastRow) continue;
+    for (let col = 0; col < cols; col++) {
+      const roll = random(col, row * 7);
+      if (roll < .4) ctx.drawImage(tile(terrain[index - 1].block, null, col % 4), col * scale, surface + row * scale, scale, scale);
+      else if (roll > .82) ctx.drawImage(tile(terrain[index].block, null, col % 4), col * scale, surface + (row - 1) * scale, scale, scale);
     }
-
-    rect(left, opening, laneWidth, end - opening + 2, "#192721");
-    rect(left, opening, 5, end - opening + 2, "#32382e");
-    rect(left + laneWidth - 4, opening, 4, end - opening + 2, "#121c18");
-    const ladderWidth = Math.min(30, laneWidth - 12);
-    const ladderLeft = x - ladderWidth / 2;
-    rect(ladderLeft, opening, 2, end - opening, "#745640");
-    rect(ladderLeft + ladderWidth - 2, opening, 2, end - opening, "#745640");
-
-    const firstRung = Math.max(0, Math.floor(-opening / 13));
-    for (let rung = firstRung; opening + rung * 13 < Math.min(end, height + 13); rung++) {
-      const y = opening + rung * 13;
-      rect(ladderLeft, y, ladderWidth, 2, "#81644a");
-      if (rung % 5 === 3 && y + 8 < end) {
-        const lamp = x + laneWidth / 2 - 7;
-        glow(lamp + 1, y + 3, 17, "#ffb95c63");
-        rect(lamp, y, 4, 6, "#d9954d");
-        rect(lamp + 1, y, 2, 4, "#fbe4a0");
+  }
+  // Minérios e lava espalhados no fundo.
+  for (let row = Math.max(1, firstRow); row < lastRow; row++) {
+    const layer = stratum(row);
+    for (let col = 0; col < cols; col++) {
+      const x = col * scale;
+      const y = surface + row * scale;
+      if (row >= 100 && random(col + 77, row * 3) < .02) {
+        drawLava(x, y, scale, time, col + row);
+        continue;
+      }
+      let roll = random(col * 13 + 5, row * 17 + 3) / .45;
+      for (const [ore, chance] of layer.ores) {
+        if ((roll -= chance) < 0) {
+          ctx.drawImage(tile(layer.block, ore, (col + row) % 4), x, y, scale, scale);
+          break;
+        }
       }
     }
-    rect(left + 4, end + 2, laneWidth - 8, 2, colors[index]);
+  }
+}
+
+function drawTorch(x, y, time, seed) {
+  const flicker = motion.matches ? 0 : Math.sin(time / 90 + seed * 1.7) + Math.sin(time / 37 + seed);
+  glow(x + 1, y - 2, 20 + flicker * 1.5, "#ffb95c55");
+  rect(x, y, 2, 7, "#7a5a3a");
+  rect(x - 1, y - 3, 4, 3, flicker > .6 ? "#ffe08a" : "#ffb347");
+  rect(x, y - 4 - (flicker > 0 ? 1 : 0), 2, 2, "#fff2b8");
+}
+
+function drawLane(x, depth, surface, scale, index, laneWidth, time) {
+  const left = x - laneWidth / 2;
+  const feet = surface + depth * scale;
+  // Blocos à frente do minerador: dá para ver o minério antes de chegar nele.
+  if (scale >= 4) {
+    for (let row = Math.ceil(depth - 1e-6); ; row++) {
+      const y = surface + row * scale;
+      if (y > height) break;
+      if (y + scale < 0) continue;
+      drawTileSpan(blockImage(laneBlock(index, row), row, index), left, y, laneWidth, scale);
+    }
+  }
+  const job = jobs[index];
+  if (job && !job.cracked && job.hits > 0) {
+    const row = job.from + job.broken;
+    const shown = Math.ceil(Math.min(STAGES, job.hits) / STAGES * CRACK.length);
+    const texelW = laneWidth / TEX;
+    const texelH = scale / TEX;
+    const y = surface + row * scale;
+    for (let point = 0; point < shown; point++) {
+      const [cx, cy] = CRACK[point];
+      rect(left + cx * texelW, y + cy * texelH, texelW, texelH, "#0d0b0ad0");
+      rect(left + cx * texelW, y + cy * texelH, texelW, Math.max(1, texelH / 3), "#ffffff22");
+    }
+  }
+
+  if (depth > 0) {
+    const opening = surface - 1;
+    rect(left, opening, laneWidth, feet - opening, "#080c0bc8");
+    rect(left, opening, 2, feet - opening, "#00000080");
+    rect(left + laneWidth - 2, opening, 2, feet - opening, "#00000080");
+    const ladderWidth = Math.min(26, laneWidth - 14);
+    const ladderLeft = x - ladderWidth / 2;
+    rect(ladderLeft, opening, 2, feet - opening, "#7a5a3c");
+    rect(ladderLeft + ladderWidth - 2, opening, 2, feet - opening, "#7a5a3c");
+    const firstRung = Math.max(0, Math.floor(-opening / 9));
+    for (let rung = firstRung; opening + rung * 9 < Math.min(feet, height + 9); rung++) {
+      rect(ladderLeft, opening + rung * 9, ladderWidth, 2, "#9a7550");
+    }
+    for (let row = 6; row < depth - 1; row += 8) {
+      const y = surface + row * scale;
+      if (y < -20 || y > height + 10) continue;
+      const side = (row / 8 + index) % 2 ? left + 4 : left + laneWidth - 6;
+      drawTorch(side, y, time, row + index * 13);
+    }
   }
 
   if (surface >= -12) {
-    rect(left - 4, surface - 4, laneWidth + 8, 4, "#aa885a");
-    rect(left - 3, surface, 5, 8, "#77573e");
-    rect(left + laneWidth - 2, surface, 5, 8, "#77573e");
+    rect(left - 4, surface - 4, laneWidth + 8, 4, "#9a7550");
+    rect(left - 3, surface, 5, 8, "#6e5238");
+    rect(left + laneWidth - 2, surface, 5, 8, "#6e5238");
   }
 }
 
@@ -225,7 +426,7 @@ function drawMiner(x, foot, index, pose) {
   const top = foot - 35;
   const lit = solo || index === player;
   glow(x + 8, top + 9, lit ? 46 : 31, lit ? "#ffdd9670" : "#ffdd963d");
-  rect(x - 12, foot + 1, 24, 3, "#17231d");
+  rect(x - 12, foot + 1, 24, 3, "#00000055");
   rect(x - 10, top + 3, 21, 9, "#213029");
   rect(x - 8, top, 17, 5, tint);
   rect(x - 12, top + 5, 24, 5, tint);
@@ -250,6 +451,9 @@ function drawMiner(x, foot, index, pose) {
     rect(x + 15, top + 23, 8, 3, "#8b694d");
     rect(x + 21, top + 20, 3, 12, "#d7dcd1");
     rect(x + 23, top + 30, 3, 4, "#a0aea5");
+  } else if (pose === 3) { // coçando a cabeça
+    rect(x + 9, top + 12, 4, 10, tint);
+    rect(x + 8, top + 6, 5, 5, "#c18a65");
   } else {
     rect(x + 11, top + 23, 5, 5, "#c18a65");
     rect(x + 15, top + 16, 3, 14, "#8b694d");
@@ -258,63 +462,236 @@ function drawMiner(x, foot, index, pose) {
   }
 }
 
-function spawnDebris(x, foot, from, gain, count) {
+// Balão ao lado da cabeça, para não colidir com as etiquetas do duelo que ficam em cima.
+function drawBubble(x, top, text) {
+  ctx.font = "bold 10px monospace";
+  const w = Math.ceil(ctx.measureText(text).width) + 8;
+  const left = x + 16 + w > width - 2 ? x - 16 - w : x + 16;
+  const y = top - 6;
+  rect(left - 1, y - 1, w + 2, 16, "#1b1b1b");
+  rect(left, y, w, 14, "#f4f1e6");
+  rect(left < x ? left + w - 3 : left + 1, y + 14, 3, 3, "#1b1b1b");
+  ctx.fillStyle = "#1b1b1b";
+  ctx.fillText(text, left + 4, y + 11);
+}
+
+function drawSparkles(x, top, time, seed) {
+  for (let spark = 0; spark < 7; spark++) {
+    if (Math.sin(time / 90 + spark * 2.1 + seed) < 0) continue;
+    const sx = x + (random(spark, seed) - .5) * 60;
+    const sy = top + (random(seed, spark) - .3) * 50;
+    const tint = spark % 2 ? "#fff6b0" : "#d7b7ff";
+    rect(sx - 1, sy, 3, 1, tint);
+    rect(sx, sy - 1, 1, 3, tint);
+  }
+}
+
+function drawBat(x, y, time) {
+  const up = Math.floor(time / 110) % 2;
+  rect(x - 2, y - 1, 5, 4, "#2a2230");
+  rect(x - 1, y, 1, 1, "#ff5a4a");
+  rect(x + 1, y, 1, 1, "#ff5a4a");
+  rect(x - 8, y + (up ? -3 : 1), 6, 2, "#3a3044");
+  rect(x + 3, y + (up ? -3 : 1), 6, 2, "#3a3044");
+}
+
+// ---------------------------------------------------------------- partículas e itens
+function spawnBits(x, y, info, count, force = 1) {
+  const palette = BLOCKS[info.block].palette;
   for (let piece = 0; piece < count; piece++) {
-    const { rock, ore } = stratum(from + Math.random() * gain);
     particles.push({
       x: x + (Math.random() - .5) * 26,
-      y: foot - Math.random() * 8,
-      vx: (Math.random() - .5) * 230,
-      vy: -60 - Math.random() * 200,
-      size: 3 + Math.floor(Math.random() * 3),
-      color: Math.random() < .18 ? ore : rock[Math.floor(Math.random() * 3)],
-      life: .55 + Math.random() * .6
+      y: y - Math.random() * 6,
+      vx: (Math.random() - .5) * 220 * force,
+      vy: (-60 - Math.random() * 190) * force,
+      size: 2 + Math.floor(Math.random() * 3),
+      color: info.ore && Math.random() < .35 ? ORES[info.ore].color : palette[Math.floor(Math.random() * palette.length)],
+      life: .45 + Math.random() * .55
     });
   }
 }
 
-function drawDebris(step) {
-  particles = particles.filter(piece => (piece.life -= step) > 0 && piece.y < height + 10);
+function drawParticles(step) {
+  let kept = 0;
   for (const piece of particles) {
+    piece.life -= step;
     piece.vy += 900 * step;
     piece.x += piece.vx * step;
     piece.y += piece.vy * step;
+    if (piece.life <= 0 || piece.y > height + 10) continue;
+    particles[kept++] = piece;
     ctx.globalAlpha = Math.min(1, piece.life * 4);
-    // Sombra e brilho de 1 px destacam o pedaço sobre a rocha da mesma cor.
     rect(piece.x + 1, piece.y + 1, piece.size, piece.size, "#0000008c");
     rect(piece.x, piece.y, piece.size, piece.size, piece.color);
     rect(piece.x, piece.y, piece.size, 1, "#ffffff59");
   }
+  particles.length = kept;
   ctx.globalAlpha = 1;
 }
 
-// Tremor por trauma decrescente; soma de senos (suave e contínua), nunca ruído novo a cada quadro.
-function applyShake(time, step) {
-  trauma = Math.max(0, trauma - step * 1.3);
-  const power = trauma * trauma;
-  if (!power) {
-    if (canvas.style.transform) canvas.style.transform = "";
+function slotFor(item) {
+  let slot = inventory.find(entry => entry.item === item);
+  if (slot) return slot;
+  slot = { item, count: 0, bump: 0 };
+  if (inventory.length >= SLOTS) {
+    // Hotbar cheia: sai o bloco comum menos coletado (minérios ficam).
+    const plain = inventory.filter(entry => !ORES[entry.item]);
+    const pool = plain.length ? plain : inventory;
+    const out = pool.reduce((least, entry) => entry.count < least.count ? entry : least);
+    inventory[inventory.indexOf(out)] = slot;
+  } else inventory.push(slot);
+  return slot;
+}
+
+function hotbarLayout() {
+  const size = Math.max(16, Math.min(24, Math.floor((width - 12) / SLOTS)));
+  return { size, left: Math.round((width - size * SLOTS) / 2), top: height - size - 6 };
+}
+
+function drawHotbar(time) {
+  if (!inventory.length) return;
+  const { size, left, top } = hotbarLayout();
+  rect(left - 3, top - 3, size * SLOTS + 6, size + 6, "#1a1a1acc");
+  ctx.font = `bold ${size < 20 ? 8 : 9}px monospace`;
+  for (let index = 0; index < SLOTS; index++) {
+    const x = left + index * size;
+    rect(x, top, size, size, "#3a3a3a");
+    rect(x, top, size, 2, "#202020");
+    rect(x, top, 2, size, "#202020");
+    rect(x + 2, top + size - 2, size - 2, 2, "#6b6b6b");
+    rect(x + size - 2, top + 2, 2, size - 2, "#6b6b6b");
+    const slot = inventory[index];
+    if (!slot) continue;
+    const pop = slot.bump > time ? 2 : 0;
+    ctx.drawImage(icon(slot.item), x + 4 - pop, top + 4 - pop, size - 8 + pop * 2, size - 8 + pop * 2);
+    if (slot.count > 1) {
+      const text = String(slot.count);
+      const tx = x + size - 2 - Math.ceil(ctx.measureText(text).width);
+      ctx.fillStyle = "#1a1a1a";
+      ctx.fillText(text, tx + 1, top + size - 2);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText(text, tx, top + size - 3);
+    }
+  }
+}
+
+function drawFlyers(time) {
+  const { size, left, top } = hotbarLayout();
+  let kept = 0;
+  for (const flyer of flyers) {
+    const t = Math.min(1, (time - flyer.at) / 650);
+    const index = inventory.indexOf(flyer.slot);
+    if (t >= 1 || index < 0) {
+      if (index >= 0) {
+        flyer.slot.count++;
+        flyer.slot.bump = time + 140;
+      }
+      continue;
+    }
+    flyers[kept++] = flyer;
+    const ease = 1 - (1 - t) ** 3;
+    const tx = left + index * size + size / 2;
+    const ty = top + size / 2;
+    const x = flyer.x + (tx - flyer.x) * ease;
+    const y = flyer.y + (ty - flyer.y) * ease - Math.sin(Math.PI * t) * 36;
+    const s = 10 + (size - 18) * t;
+    ctx.drawImage(icon(flyer.slot.item), Math.round(x - s / 2), Math.round(y - s / 2), Math.round(s), Math.round(s));
+  }
+  flyers.length = kept;
+}
+
+function collect(seat, info, x, y, time) {
+  if (!isSelf(seat)) return;
+  const slot = slotFor(info.item);
+  if (x == null || motion.matches) {
+    slot.count++;
     return;
   }
-  const t = time / 1000;
-  const x = 9 * power * (Math.sin(t * 43) * .6 + Math.sin(t * 71 + 1.7) * .4);
-  const y = 7 * power * (Math.sin(t * 53 + .9) * .6 + Math.sin(t * 83 + 2.3) * .4);
-  const turn = .7 * power * Math.sin(t * 37 + .4);
-  canvas.style.transform = `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px) rotate(${turn.toFixed(2)}deg) scale(${(1 + .07 * power).toFixed(3)})`;
+  flyers.push({ slot, x, y, at: time });
 }
 
-function drawSparks(x, foot, index) {
-  const distance = targets[index] - drawn[index];
-  if (motion.matches || distance <= .1) return;
-  const seed = Math.floor(drawn[index] * 2);
-  const tint = colors[index];
-  for (let speck = 0; speck < 9; speck++) {
-    const spread = (random(speck, seed) - .5) * 65;
-    const y = foot + 4 - random(speck + 9, seed) * 38;
-    rect(x + spread, y, speck % 3 === 0 ? 3 : 2, 2, speck % 2 ? tint : "#edbd82");
+// ---------------------------------------------------------------- escavação
+function finishJob(seat, quiet = false) {
+  const job = jobs[seat];
+  if (!job) return;
+  jobs[seat] = undefined;
+  drawn[seat] = targets[seat];
+  emit("dug", { seat, self: isSelf(seat), total: job.total });
+  const mood = moods[seat];
+  if (mood) mood.hopAt = performance.now();
+  if (quiet || !isSelf(seat)) return;
+  const rarity = lastResult?.rarity;
+  trauma = Math.min(1, trauma + (rattle[rarity] ?? rattle.comum));
+  if (rarity === "lendaria") confetti((reward.hidden ? canvas : reward).getBoundingClientRect());
+}
+
+function breakBlock(seat, job) {
+  job.broken++;
+  job.cracked = true;
+  const depth = job.from + job.broken;
+  const info = laneBlock(seat, depth - 1);
+  const self = isSelf(seat);
+  emit("dig", { seat, self, gained: job.broken, total: job.total, depth });
+  if (stratum(depth) !== stratum(depth - 1)) {
+    const name = layerName(depth);
+    emit("layer", { seat, self, name, depth });
+    if (self) banner = { text: `Nova camada: ${name}`, at: performance.now() };
+  }
+  emit("drop", { seat, self, item: info.item, label: info.label, ore: Boolean(info.ore) });
+  breaks.push({ seat, row: depth - 1, info });
+  if (self) trauma = Math.max(trauma, .38);
+}
+
+function advance(seat, now) {
+  const job = jobs[seat];
+  while (job && jobs[seat] === job) {
+    const length = blockTime(job.broken - (job.cracked ? 1 : 0));
+    const elapsed = now - job.start;
+    if (!job.cracked) {
+      const progress = Math.max(0, elapsed) / (length - FALL);
+      const hits = Math.min(STAGES, Math.floor(progress * STAGES + .5));
+      if (hits > job.hits) {
+        job.hits = hits;
+        job.chips = (job.chips ?? 0) + 1;
+      }
+      if (elapsed < length - FALL) return;
+      breakBlock(seat, job);
+    }
+    if (elapsed < length) return;
+    job.start += length;
+    job.cracked = false;
+    job.hits = 0;
+    if (job.broken >= job.total) finishJob(seat);
   }
 }
 
+function laneDepth(seat, now) {
+  const job = jobs[seat];
+  if (!job) return targets[seat];
+  const base = job.from + job.broken;
+  if (!job.cracked) return base;
+  const length = blockTime(job.broken - 1);
+  const t = Math.min(1, Math.max(0, (now - job.start - (length - FALL)) / FALL));
+  return base - 1 + t * t;
+}
+
+// Escavação sem animação (movimento reduzido, aba oculta): mesmos eventos, de uma vez.
+function settleJob(seat) {
+  const job = jobs[seat];
+  if (!job) return;
+  const self = isSelf(seat);
+  for (let depth = job.from + job.broken + 1; depth <= job.from + job.total; depth++) {
+    const info = laneBlock(seat, depth - 1);
+    if (stratum(depth) !== stratum(depth - 1)) emit("layer", { seat, self, name: layerName(depth), depth });
+    emit("drop", { seat, self, item: info.item, label: info.label, ore: Boolean(info.ore) });
+    collect(seat, info);
+  }
+  job.broken = job.total;
+  emit("dig", { seat, self, gained: job.total, total: job.total, depth: job.from + job.total });
+  finishJob(seat, true);
+}
+
+// ---------------------------------------------------------------- guias
 function drawRuler(surface, scale) {
   const tickTop = Math.max(overlayBottom + 8, surface, 12);
   const tickBottom = height - 10;
@@ -351,64 +728,185 @@ function drawRarityBands(surface, scale, origin) {
   }
 }
 
+// Faixa logo acima da hotbar (as etiquetas do duelo ficam no alto); sobe para baixo do HUD se o minerador estiver ali.
+function drawBanner(time, ownFoot) {
+  if (!banner) return false;
+  const age = time - banner.at;
+  if (age > 1500) {
+    banner = null;
+    return false;
+  }
+  ctx.font = "bold 12px monospace";
+  const w = Math.ceil(ctx.measureText(banner.text).width) + 20;
+  const x = Math.round((width - w) / 2);
+  const low = hotbarLayout().top - 34;
+  const base = ownFoot > low - 40 && ownFoot - 40 < low + 24 ? Math.min(height * .45, overlayBottom + 10) : low;
+  const y = Math.round(base) - (age < 150 ? Math.round((150 - age) / 15) : 0);
+  ctx.globalAlpha = Math.min(1, age / 150, (1500 - age) / 300);
+  rect(x - 2, y - 2, w + 4, 24, "#14100c");
+  rect(x, y, w, 20, "#3d3226");
+  rect(x, y, w, 2, "#6b5a44");
+  ctx.fillStyle = "#ffe08a";
+  ctx.fillText(banner.text, x + 10, y + 14);
+  ctx.globalAlpha = 1;
+  return true;
+}
+
+// Tremor por trauma decrescente; soma de senos (suave e contínua), nunca ruído novo a cada quadro.
+function applyShake(time, step) {
+  trauma = Math.max(0, trauma - step * 1.3);
+  const power = trauma * trauma;
+  if (!power) {
+    if (canvas.style.transform) canvas.style.transform = "";
+    return;
+  }
+  const t = time / 1000;
+  const x = 9 * power * (Math.sin(t * 43) * .6 + Math.sin(t * 71 + 1.7) * .4);
+  const y = 7 * power * (Math.sin(t * 53 + .9) * .6 + Math.sin(t * 83 + 2.3) * .4);
+  const turn = .7 * power * Math.sin(t * 37 + .4);
+  canvas.style.transform = `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px) rotate(${turn.toFixed(2)}deg) scale(${(1 + .07 * power).toFixed(3)})`;
+}
+
+// ---------------------------------------------------------------- quadro
 function render(time) {
   frame = 0;
   const elapsed = Math.max(0, Math.min(time - previousTime, 40));
-  const pace = 1 - Math.exp(-elapsed / 125);
   const step = elapsed / 1000;
   previousTime = time;
-  drawn = drawn.map((value, index) => motion.matches || Math.abs(value - targets[index]) < .04
-    ? targets[index] : value + (targets[index] - value) * pace);
+  const calm = motion.matches;
+  if (calm) jobs.forEach((_, seat) => settleJob(seat));
+  targets.forEach((_, seat) => advance(seat, time));
+  drawn = targets.map((_, seat) => laneDepth(seat, time));
 
+  const cameraPlayer = solo ? 0 : player;
   const near = solo ? drawn[0] : Math.min(...drawn);
   const far = solo ? drawn[0] : Math.max(...drawn);
-  const cameraPlayer = solo ? 0 : player;
+  const focus = drawn[cameraPlayer] ?? 0;
+  let settling = false;
+  if (!cam || calm) cam = { near, far, focus };
+  else {
+    const pace = 1 - Math.exp(-elapsed / 110);
+    for (const [key, value] of [["near", near], ["far", far], ["focus", focus]]) {
+      cam[key] = Math.abs(value - cam[key]) < .01 ? value : cam[key] + (value - cam[key]) * pace;
+      settling ||= cam[key] !== value;
+    }
+  }
   // Etiquetas de resposta ficam sobre a cabeça dos mineradores: reserva espaço abaixo do HUD.
   const top = Math.min(height * .72, Math.max(height * .26, overlayBottom + (tags ? 88 : 42)));
-  const bottom = height - 25;
+  const bottom = hotbarLayout().top - 8; // sempre acima da hotbar, para a câmera não pular quando ela aparece
   const anchor = Math.min(bottom, Math.max(top + 10, height * .49));
-  const scale = Math.min(blockHeight, (bottom - top) / Math.max(1, far - near));
-  const surface = Math.min(bottom - far * scale, Math.max(top - near * scale, anchor - drawn[cameraPlayer] * scale));
+  const scale = Math.min(blockHeight, (bottom - top) / Math.max(1, cam.far - cam.near));
+  const surface = Math.round(Math.min(bottom - cam.far * scale, Math.max(top - cam.near * scale, anchor - cam.focus * scale)));
   const spacing = width / (drawn.length + 1);
-  const lanes = drawn.map((_, index) => spacing * (index + 1));
-  const own = solo ? 0 : player;
-  const swing = motion.matches ? Infinity : time - swingAt;
+  const laneWidth = Math.max(30, Math.min(48, spacing - 14));
+  const lanes = drawn.map((_, index) => Math.round(spacing * (index + 1)));
+  const own = cameraPlayer;
+  const swing = calm ? Infinity : time - swingAt;
 
-  drawSky(surface);
-  drawEarth(surface, scale);
+  drawSky(surface, time);
+  drawEarth(surface, scale, time);
+  // Brilho de lava subindo do fundo nas camadas mais profundas.
+  const bottomDepth = (height - surface) / scale;
+  if (bottomDepth > 110) {
+    const heat = ctx.createLinearGradient(0, height - 90, 0, height);
+    heat.addColorStop(0, "transparent");
+    heat.addColorStop(1, `rgba(255, 110, 30, ${Math.min(.4, (bottomDepth - 110) / 60).toFixed(2)})`);
+    rect(0, height - 90, width, 90, heat);
+  }
   if (guides) drawRarityBands(surface, scale, targets[cameraPlayer]);
-  lanes.forEach((x, index) => drawLane(x, drawn[index], surface, scale, index, spacing));
+  lanes.forEach((x, index) => drawLane(x, drawn[index], surface, scale, index, laneWidth, time));
+
+  // Mina viva: poeira na luz, gotas pingando e um morcego de vez em quando no fundo.
+  if (!calm) {
+    lanes.forEach((x, index) => {
+      const feet = surface + drawn[index] * scale;
+      const shaft = feet - Math.max(surface, 0);
+      if (shaft < 30) return;
+      for (let speck = 0; speck < 5; speck++) {
+        const sx = x - laneWidth / 2 + 4 + random(index, speck) * (laneWidth - 8) + Math.sin(time / 900 + speck) * 3;
+        const sy = feet - ((random(speck, index) * shaft + time * .01 * (1 + speck % 3)) % shaft);
+        rect(sx, sy, 1, 1, "#efe2c466");
+      }
+      const cycle = 3600 + index * 700;
+      const t = (time % cycle) / 600;
+      if (t < 1) rect(x + laneWidth / 2 - 4, Math.max(surface, feet - 6 * scale) + t * t * 3 * scale, 1, 2, "#86bde0");
+    });
+    if (bottomDepth > 50) {
+      const phase = (time % 14000) / 14000;
+      if (phase < .3) drawBat(-20 + phase / .3 * (width + 40), height * .66 + Math.sin(time / 180) * 6, time);
+    }
+  }
+
+  for (const hit of breaks) {
+    const x = lanes[hit.seat];
+    const y = surface + hit.row * scale + scale / 2;
+    if (x == null) continue;
+    spawnBits(x, y, hit.info, 10, 1);
+    collect(hit.seat, hit.info, x, y, time);
+  }
+  breaks.length = 0;
+
+  let reacting = false;
   lanes.forEach((x, index) => {
+    const job = jobs[index];
+    const mood = moods[index];
+    let pose = 0;
+    if (index === own && swing < 380) pose = swing < 140 ? 1 : 2;
+    else if (job && !job.cracked) {
+      const progress = Math.max(0, time - job.start) / (blockTime(job.broken) - FALL) * STAGES;
+      pose = progress % 1 < .5 ? 1 : 2;
+    } else if (mood?.kind === "wrong" && time - mood.at < 3000) pose = 3;
+    if (job?.chips) {
+      job.chips = 0;
+      spawnBits(x + 10, surface + (job.from + job.broken) * scale, laneBlock(index, job.from + job.broken), 2, .5);
+    }
+    let hop = 0;
+    if (mood?.hopAt && mood.blocks && !calm) {
+      const age = time - mood.hopAt;
+      const big = mood.blocks >= 16;
+      const length = big ? 760 : 380;
+      if (age < length) hop = Math.abs(Math.sin(Math.PI * age / 380)) * (big ? 14 : 7);
+      if (age < (big ? 1400 : length)) reacting = true;
+      if (big && age < 1400) drawSparkles(x, surface + drawn[index] * scale - 30, time, index);
+    }
     const foot = surface + drawn[index] * scale;
-    const digging = !motion.matches && targets[index] - drawn[index] > .1;
-    const pose = index === own && swing < 380 ? (swing < 140 ? 1 : 2) : digging ? 1 + Math.floor(time / 110) % 2 : 0;
-    drawMiner(x, foot, index, pose);
-    drawSparks(x, foot, index);
-    // Os detritos saem dos pés do minerador aos poucos enquanto ele desce.
-    const burst = debris[index];
-    if (burst?.left > 0) {
-      const count = Math.ceil(burst.left / 4);
-      burst.left -= count;
-      spawnDebris(x, foot, burst.from, burst.gain, count);
+    drawMiner(x, foot - Math.round(hop), index, pose);
+    if (mood && !job && time - mood.at < 3000) {
+      if (mood.kind === "wrong") drawBubble(x, foot - 35, "?");
+      else if (mood.kind === "timeout") drawBubble(x, foot - 35, "Zzz");
+      if (mood.kind === "wrong" || mood.kind === "timeout") reacting = true;
     }
     viewport.style.setProperty(`--miner-${index}-x`, `${(x * 100 / width).toFixed(2)}%`);
     viewport.style.setProperty(`--miner-${index}-y`, `${((foot - 36) * 100 / height).toFixed(2)}%`);
   });
   if (!swingHit && swing >= 140) {
     swingHit = true;
-    spawnDebris(lanes[own] + 22, surface + drawn[own] * scale, targets[own], 1, 5);
+    const depth = targets[own] ?? 0;
+    spawnBits(lanes[own] + 22, surface + depth * scale, laneBlock(own, depth), 5);
   }
-  drawDebris(step);
+  drawParticles(step);
+  drawFlyers(time);
   if (guides) drawRuler(surface, scale);
+  drawHotbar(time);
+  const bannerOn = drawBanner(time, surface + (drawn[own] ?? 0) * scale);
   applyShake(time, step);
-  if (lanes.some((_, index) => drawn[index] !== targets[index] || debris[index]?.left > 0)
-      || particles.length || trauma > 0 || swing < 380) {
-    frame = requestAnimationFrame(render);
-  }
+
+  const busy = jobs.some(Boolean) || particles.length || flyers.length || trauma > 0 || swing < 380
+    || bannerOn || settling || reacting || inventory.some(slot => slot.bump > time);
+  if (busy && !calm) frame = requestAnimationFrame(render);
+  else if (!calm && !document.hidden) idleTimer = setTimeout(tick, IDLE_MS);
+  else if (reacting) idleTimer = setTimeout(tick, 600);
+}
+
+function tick() {
+  idleTimer = 0;
+  refresh();
 }
 
 function refresh() {
   if (frame) return;
+  clearTimeout(idleTimer);
+  idleTimer = 0;
   previousTime = performance.now();
   frame = requestAnimationFrame(render);
 }
@@ -419,24 +917,41 @@ export function setMineDepths(depths, options = {}) {
   const nextTags = options.tags ?? false;
   const nextPlayer = Math.max(0, Math.min(depths.length - 1, options.player ?? 0));
   const changedSeats = depths.length !== targets.length;
-  if (nextSolo === solo && nextGuides === guides && nextTags === tags && nextPlayer === player
+  if (initialized && nextSolo === solo && nextGuides === guides && nextTags === tags && nextPlayer === player
       && !changedSeats && depths.every((depth, index) => depth === targets[index])) return;
 
-  if (nextSolo !== solo || changedSeats || depths.some((depth, index) => depth < targets[index])) {
-    drawn = [...depths];
-    debris = [];
-    particles = [];
-  } else if (!motion.matches) {
-    depths.forEach((depth, index) => {
-      const gain = depth - targets[index];
-      if (gain > 0) debris[index] = { from: targets[index], gain, left: Math.min(36, 6 + Math.round(gain * 1.2)) };
-    });
-  }
-  targets = [...depths];
+  const previous = targets;
+  const reset = !initialized || nextSolo !== solo || changedSeats
+    || depths.some((depth, index) => depth < previous[index] || depth - previous[index] > MAX_GAIN);
   solo = nextSolo;
   guides = nextGuides;
   tags = nextTags;
   player = nextPlayer;
+  targets = [...depths];
+  if (depths.every(depth => depth === 0)) inventory.length = 0;
+
+  if (reset) {
+    // Primeira tela, recarga ou troca de assentos: estado final na hora, mas quem cresceu ainda recebe filao:dug.
+    initialized = true;
+    jobs = [];
+    drawn = [...depths];
+    cam = null;
+    particles.length = 0;
+    flyers.length = 0;
+    breaks.length = 0;
+    const grown = depths.map((depth, seat) => depth - (previous[seat] ?? 0)).map((gain, seat) => gain > 0 ? seat : -1).filter(seat => seat >= 0);
+    queueMicrotask(() => grown.forEach(seat => emit("dug", { seat, self: isSelf(seat), total: targets[seat] - (previous[seat] ?? 0) })));
+  } else {
+    const now = performance.now();
+    depths.forEach((depth, seat) => {
+      const gain = depth - previous[seat];
+      if (gain <= 0) return;
+      if (jobs[seat]) jobs[seat].total += gain;
+      else jobs[seat] = { from: previous[seat], total: gain, broken: 0, start: now, cracked: false, hits: 0, chips: 0 };
+    });
+    // Movimento reduzido: emite tudo depois que game.js terminar de montar a revelação.
+    if (motion.matches) queueMicrotask(() => jobs.forEach((_, seat) => settleJob(seat)));
+  }
   refresh();
 }
 
@@ -449,6 +964,7 @@ const observer = new ResizeObserver(entries => {
     height = Math.round(size.height * width / size.width);
     canvas.width = width;
     canvas.height = height;
+    ctx.imageSmoothingEnabled = false;
   }
   if (canvas.clientWidth > 0) {
     overlayBottom = Math.max(...[hud, reward]
@@ -461,6 +977,15 @@ observer.observe(canvas);
 observer.observe(hud);
 observer.observe(reward);
 motion.addEventListener("change", refresh);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    // Aba oculta não anima: termina as escavações para ninguém ficar esperando.
+    jobs.forEach((_, seat) => settleJob(seat));
+    clearTimeout(idleTimer);
+    idleTimer = 0;
+  } else refresh();
+});
+ctx.imageSmoothingEnabled = false;
 refresh();
 
 // Confete pixelado numa camada temporária sobre a página; ela some quando o último pedaço cai.
@@ -521,10 +1046,10 @@ document.addEventListener("filao:answer", () => {
   refresh();
 });
 document.addEventListener("filao:result", ({ detail }) => {
-  if (motion.matches || !detail.blocks) return;
-  trauma = Math.min(1, trauma + (rattle[detail.rarity] ?? rattle.comum));
+  lastResult = detail;
+  const now = performance.now();
+  moods = (detail.results ?? []).map(({ kind, blocks }) => ({ kind, blocks, at: now, hopAt: 0 }));
   refresh();
-  if (detail.rarity === "lendaria") confetti((reward.hidden ? canvas : reward).getBoundingClientRect());
 });
 document.addEventListener("filao:finish", ({ detail }) => {
   if (detail.mode === "duel" ? detail.won && !detail.tie : detail.goal != null && detail.depth > detail.goal) confetti();
