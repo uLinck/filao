@@ -375,6 +375,8 @@ function applyView(data) {
   softFailures = 0;
   $("#connection").hidden = true;
   render();
+  // Estado completo da sala para módulos como reactions.js (que também chamam a API com room/key).
+  emit("state", { view, room, key });
 }
 
 function clearOverlays() {
