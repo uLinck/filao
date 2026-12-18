@@ -1,6 +1,8 @@
 import { mkdir, readFile, readdir, writeFile, copyFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import catalog from "./catalog/catalog.json" with { type: "json" };
 import craftingCatalog from "./catalog/crafting.json" with { type: "json" };
+import craftingSprites from "./catalog/crafting-sprites.json" with { type: "json" };
 
 const ids = new Set();
 for (const question of catalog.prompts) {
@@ -48,6 +50,13 @@ export const pool = ${JSON.stringify(pool)};`,
   "text/javascript; charset=utf-8"
 ];
 assets["/crafting-textures.js"] = ["export default new Map();", "text/javascript; charset=utf-8"];
+const spritePng = await readFile("public/crafting-sprites.png");
+const spriteHash = createHash("sha256").update(spritePng).digest("hex").slice(0, 16);
+const spriteUrl = `/crafting-sprites-${spriteHash}.png`;
+assets["/crafting-sprites.js"] = [
+  `export default ${JSON.stringify({ ...craftingSprites, rows: spritePng.readUInt32BE(20) / craftingSprites.size, url: spriteUrl })};`,
+  "text/javascript; charset=utf-8"
+];
 const rooms = (await readFile("rooms.js", "utf8")).replace(/^import .*\r?\n/gm, "");
 const craftingRules = assets["/crafting-rules.js"][0].replace(/^export /gm, "");
 const craftingServer = (await readFile("crafting-server.js", "utf8"))
@@ -63,6 +72,15 @@ ${craftingRules}
 ${craftingServer}
 const assets = ${JSON.stringify(assets)};
 assets["/crafting-catalog.js"] = ["export default " + JSON.stringify(craftingCatalog) + ";", "text/javascript; charset=utf-8"];
+let spriteBytes;
+function spriteAtlas() {
+  if (!spriteBytes) {
+    const binary = atob(${JSON.stringify(spritePng.toString("base64"))});
+    spriteBytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index++) spriteBytes[index] = binary.charCodeAt(index);
+  }
+  return spriteBytes;
+}
 export default {
   fetch(request, env) {
     const url = new URL(request.url);
@@ -70,6 +88,14 @@ export default {
     if (path === "/api/crafting") return craftingRequest(request);
     if (path === "/api/crafting/duel") return craftingDuelRequest(request, databaseStore(env.DB));
     if (path.startsWith("/api/")) return roomRequest(request, databaseStore(env.DB));
+    if (path === ${JSON.stringify(spriteUrl)}) {
+      const body = request.method === "HEAD" ? null : spriteAtlas();
+      return new Response(body, { headers: {
+        "Content-Type": "image/png",
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "public, max-age=31536000, immutable"
+      } });
+    }
     if (path === "/" && ["sala", "partida", "desafio"].some(key => url.searchParams.has(key))) path = "/escavacao";
     const asset = Object.hasOwn(assets, path) && assets[path];
     if (!asset) return new Response("Página não encontrada.", { status: 404 });
