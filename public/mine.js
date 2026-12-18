@@ -9,7 +9,10 @@ const confettiColors = [...colors, "#ffb184", "#f1ce80", "#fff5de"];
 // Trauma do tremor por raridade: o deslocamento usa trauma², então o comum treme pouco e o lendário forte.
 const rattle = { comum: .35, incomum: .45, rara: .6, epica: .8, lendaria: 1 };
 
-const TEX = 8; // texels por lado de cada bloco
+const TEX = 16; // texels por lado de cada bloco
+const ICON_GRID = 8;
+const CUBE_EDGE = 4;
+const MINER_HEIGHT = 42;
 const blockHeight = 16; // maior tamanho de um bloco na tela, em px do canvas
 const MAX_GAIN = 25; // nenhuma rodada cava mais que isso: um salto maior é recarga, não escavação
 const FALL = 90; // ms da queda curta depois de quebrar um bloco
@@ -48,6 +51,17 @@ const SHAPES = {
   gem: ["...##...", "..####..", ".######.", "########", ".######.", "..####..", "...##...", "........"],
   dust: ["........", "...#....", ".#.##.#.", "..####..", ".######.", "..#.##..", "....#...", "........"]
 };
+const INCLUSIONS = [
+  ["..l..", ".lcc.", "lccdd", ".cdd."],
+  [".ll.", "lccc", ".ccd", "..d."],
+  ["..l.", ".lcc", "ccdd", ".d.."]
+];
+const HARDHATS = [
+  ["#d9ffa5", "#66883e"],
+  ["#bbfbff", "#377d88"],
+  ["#ffe0ab", "#995834"],
+  ["#f0daff", "#755096"]
+];
 const terrain = [
   { from: 0, name: "Superfície", block: "terra", ores: [] },
   { from: 6, name: "Cascalho", block: "cascalho", ores: [["carvao", .08], ["ferro", .04]] },
@@ -88,6 +102,7 @@ const breaks = [];
 const inventory = [];
 const tiles = new Map();
 const icons = new Map();
+const cubes = new WeakMap();
 const patterns = [];
 const patternMatrix = new DOMMatrix();
 
@@ -134,14 +149,17 @@ function makeCanvas(w, h = w) {
 
 function texel(block, x, y, seed) {
   const { palette, top, vein, glow } = BLOCKS[block];
-  const noise = random(x + seed * 17, y + seed * 29);
-  if (top && (y < 2 || (y === 2 && random(x + seed, 5) > .45))) return top[Math.floor(noise * top.length)];
-  if (block === "ardosia" && y % 3 === 1 && random(x + seed * 3, y) < .55) return vein;
-  if (block === "basalto" && (x + (seed & 1)) % 3 === 0) return vein;
-  if (glow && (x + y + seed) % 4 === 0 && noise > .3) return glow[noise > .8 ? 1 : 0];
-  if ((block === "terra" || block === "grama") && noise > .95) return "#9a7a5a";
-  if (block === "pedra" && noise < .07) return "#5c5c5c";
-  return palette[Math.floor(noise * palette.length)];
+  const grain = random(x + seed * 17, y + seed * 29);
+  const offset = Math.floor(y / 3) % 2;
+  const patch = random(Math.floor((x + offset) / 3) + seed * 5, Math.floor(y / 3) + seed * 7);
+  if (top && y < 3 + Math.floor(random(Math.floor(x / 2) + seed * 8, 5) * 3)) {
+    return top[Math.floor((grain * .4 + patch * .6) * top.length)];
+  }
+  if (block === "ardosia" && y % 5 === 3 && patch < .65) return vein;
+  if (block === "basalto" && (x + seed % 3) % 5 === 0 && patch < .8) return vein;
+  if (glow && ((x + seed) % 7 === 2 || (y + seed) % 6 === 3) && patch > .32) return glow[grain > .71 ? 1 : 0];
+  if ((block === "terra" || block === "grama") && grain > .92 && patch < .45) return "#a0805f";
+  return palette[Math.floor((grain * .23 + patch * .77) * palette.length)];
 }
 
 function paintBlock(paint, block, seed, ox = 0, oy = 0) {
@@ -151,6 +169,13 @@ function paintBlock(paint, block, seed, ox = 0, oy = 0) {
       paint.fillRect(ox + x, oy + y, 1, 1);
     }
   }
+  // A luz vem de cima, deixando visível o contorno de cada bloco na parede.
+  paint.fillStyle = "#fff1c721";
+  paint.fillRect(ox, oy, TEX - 1, 1);
+  paint.fillRect(ox, oy + 1, 1, TEX - 2);
+  paint.fillStyle = "#14101546";
+  paint.fillRect(ox, oy + TEX - 1, TEX, 1);
+  paint.fillRect(ox + TEX - 1, oy, 1, TEX - 1);
 }
 
 function tile(block, ore, variant) {
@@ -163,14 +188,21 @@ function tile(block, ore, variant) {
   if (ore) {
     const { color, light, dark } = ORES[ore];
     const seed = ore.length * 31 + variant * 7;
-    for (let cluster = 0; cluster < 3; cluster++) {
-      const x = 1 + Math.floor(random(seed + cluster * 7, 91) * 5);
-      const y = 1 + Math.floor(random(seed + cluster * 11, 37) * 5);
-      for (const [dx, dy, tint] of [[0, 0, light], [1, 0, color], [0, 1, color], [1, 1, dark]]) {
-        paint.fillStyle = tint;
-        paint.fillRect(x + dx, y + dy, 1, 1);
-      }
-    }
+    const tones = { l: light, c: color, d: dark };
+    const sites = [[1, 2], [8, 4], [4, 10]];
+    sites.forEach(([left, top], cluster) => {
+      const x = left + Math.floor(random(seed + cluster * 7, 91) * 3);
+      const y = top + Math.floor(random(seed + cluster * 11, 37) * 2);
+      const shape = INCLUSIONS[(cluster + variant) % INCLUSIONS.length];
+      shape.forEach((row, dy) => {
+        for (let dx = 0; dx < row.length; dx++) {
+          const tint = tones[row[dx]];
+          if (!tint) continue;
+          paint.fillStyle = tint;
+          paint.fillRect(x + dx, y + dy, 1, 1);
+        }
+      });
+    });
   }
   tiles.set(key, image);
   return image;
@@ -187,18 +219,36 @@ function layerPattern(index) {
   return (patterns[index] = ctx.createPattern(sheet, "repeat"));
 }
 
+function blockCube(face) {
+  if (cubes.has(face)) return cubes.get(face);
+  const image = makeCanvas(TEX + CUBE_EDGE);
+  const paint = image.getContext("2d");
+  for (let edge = 0; edge < CUBE_EDGE; edge++) {
+    const row = CUBE_EDGE - edge - 1;
+    paint.drawImage(face, 0, edge, TEX, 1, edge + 1, row, TEX, 1);
+    paint.fillStyle = "#fff0bf44";
+    paint.fillRect(edge + 1, row, TEX, 1);
+    paint.drawImage(face, TEX - edge - 1, 0, 1, TEX, TEX + edge, row, 1, TEX);
+    paint.fillStyle = "#20172073";
+    paint.fillRect(TEX + edge, row, 1, TEX);
+  }
+  paint.drawImage(face, 0, CUBE_EDGE);
+  cubes.set(face, image);
+  return image;
+}
+
 function icon(item) {
   let image = icons.get(item);
   if (image) return image;
   const ore = ORES[item];
-  if (!ore) image = tile(item, null, 0);
+  if (!ore) image = blockCube(tile(item, null, 0));
   else {
-    image = makeCanvas(TEX);
+    image = makeCanvas(ICON_GRID);
     const paint = image.getContext("2d");
     const shape = SHAPES[ore.shape];
     const empty = (x, y) => shape[y]?.[x] !== "#";
-    for (let y = 0; y < TEX; y++) {
-      for (let x = 0; x < TEX; x++) {
+    for (let y = 0; y < ICON_GRID; y++) {
+      for (let x = 0; x < ICON_GRID; x++) {
         if (empty(x, y)) continue;
         paint.fillStyle = empty(x, y - 1) || empty(x - 1, y) ? ore.light : empty(x, y + 1) || empty(x + 1, y) ? ore.dark : ore.color;
         paint.fillRect(x, y, 1, 1);
@@ -224,11 +274,12 @@ function blockImage(info, depth, seat) {
   return tile(info.block, info.ore, Math.floor(random(seat + 3, depth) * 4));
 }
 
-function drawTileSpan(image, x, y, span, size) {
-  for (let offset = 0; offset < span; offset += size) {
-    const part = Math.min(size, span - offset);
-    ctx.drawImage(image, 0, 0, TEX * part / size, TEX, Math.floor(x + offset), Math.floor(y), Math.ceil(part), Math.ceil(size));
+function voxel(x, y, w, h, edge, front, cap, side) {
+  for (let step = 0; step < edge; step++) {
+    rect(x + step + 1, y - step - 1, w, 1, cap);
+    rect(x + w + step, y - step - 1, 1, h, side);
   }
+  rect(x, y, w, h, front);
 }
 
 // ---------------------------------------------------------------- cenário
@@ -250,12 +301,18 @@ function cloud(x, y, size, light) {
 }
 
 function tree(x, surface, size) {
-  rect(x - 2, surface - size * 4, 5, size * 4, "#5b4430");
-  for (let tier = 0; tier < 4; tier++) {
-    const spread = (tier + 1) * size * .65;
-    const y = surface - size * (6 - tier);
-    rect(x - spread, y, spread * 2 + 1, size + 1, "#2f5e2a");
-    rect(x - spread, y, spread + 1, size - 1, "#3f7a35");
+  const trunk = Math.round(size * .62);
+  const leaves = Math.round(size * 1.5);
+  const edge = Math.max(1, Math.round(size / 3));
+  voxel(x - trunk / 2, surface - size * 4, trunk, size * 4, edge, "#604733", "#826743", "#473c28");
+  rect(x - 1, surface - size * 2, 1, size * 2, "#896844");
+  const canopy = surface - size * 4.5;
+  voxel(x - leaves * 1.5, canopy, leaves * 3, leaves, edge, "#386b38", "#608b48", "#254f31");
+  voxel(x - leaves, canopy - leaves, leaves * 2, leaves, edge, "#487b3d", "#769e52", "#305935");
+  for (let patch = 0; patch < 5; patch++) {
+    const px = x - leaves * 1.4 + random(patch, size) * leaves * 2.6;
+    const py = canopy + random(size, patch + 8) * (leaves - 2);
+    rect(px, py, 2, 2, patch % 2 ? "#4e8243" : "#2d5831");
   }
 }
 
@@ -370,29 +427,6 @@ function drawTorch(x, y, time, seed) {
 function drawLane(x, depth, surface, scale, index, laneWidth, time) {
   const left = x - laneWidth / 2;
   const feet = surface + depth * scale;
-  // Blocos à frente do minerador: dá para ver o minério antes de chegar nele.
-  if (scale >= 4) {
-    for (let row = Math.ceil(depth - 1e-6); ; row++) {
-      const y = surface + row * scale;
-      if (y > height) break;
-      if (y + scale < 0) continue;
-      drawTileSpan(blockImage(laneBlock(index, row), row, index), left, y, laneWidth, scale);
-    }
-  }
-  const job = jobs[index];
-  if (job && !job.cracked && job.hits > 0) {
-    const row = job.from + job.broken;
-    const shown = Math.ceil(Math.min(STAGES, job.hits) / STAGES * CRACK.length);
-    const texelW = laneWidth / TEX;
-    const texelH = scale / TEX;
-    const y = surface + row * scale;
-    for (let point = 0; point < shown; point++) {
-      const [cx, cy] = CRACK[point];
-      rect(left + cx * texelW, y + cy * texelH, texelW, texelH, "#0d0b0ad0");
-      rect(left + cx * texelW, y + cy * texelH, texelW, Math.max(1, texelH / 3), "#ffffff22");
-    }
-  }
-
   if (depth > 0) {
     const opening = surface - 1;
     rect(left, opening, laneWidth, feet - opening, "#080c0bc8");
@@ -414,8 +448,40 @@ function drawLane(x, depth, surface, scale, index, laneWidth, time) {
     }
   }
 
+  // A coluna mostra o mesmo bloco quadrado que racha, cai e entra no inventário.
+  const blockLeft = Math.round(x - scale / 2);
+  if (scale >= 4) {
+    const first = Math.ceil(depth - 1e-6);
+    for (let row = first; ; row++) {
+      const y = Math.round(surface + row * scale);
+      if (y > height) break;
+      if (y + scale < 0) continue;
+      const face = blockImage(laneBlock(index, row), row, index);
+      const size = Math.round(scale);
+      if (row === first) {
+        const edge = Math.max(1, Math.round(size * CUBE_EDGE / TEX));
+        ctx.drawImage(blockCube(face), blockLeft, y - edge, size + edge, size + edge);
+      } else {
+        const nextY = Math.round(surface + (row + 1) * scale);
+        ctx.drawImage(face, blockLeft, y, size, nextY - y);
+      }
+    }
+  }
+  const job = jobs[index];
+  if (scale >= 4 && job && !job.cracked && job.hits > 0) {
+    const row = job.from + job.broken;
+    const shown = Math.ceil(Math.min(STAGES, job.hits) / STAGES * CRACK.length);
+    const pixel = scale / ICON_GRID;
+    const y = Math.round(surface + row * scale);
+    for (let point = 0; point < shown; point++) {
+      const [cx, cy] = CRACK[point];
+      rect(blockLeft + cx * pixel, y + cy * pixel, pixel, pixel, "#100a09d9");
+      rect(blockLeft + cx * pixel, y + cy * pixel, pixel, Math.max(1, pixel / 3), "#e9dcc066");
+    }
+  }
+
   if (surface >= -12) {
-    rect(left - 4, surface - 4, laneWidth + 8, 4, "#9a7550");
+    voxel(left - 4, surface - 5, laneWidth + 8, 4, 2, "#8f6b45", "#b48c5c", "#5d402b");
     rect(left - 3, surface, 5, 8, "#6e5238");
     rect(left + laneWidth - 2, surface, 5, 8, "#6e5238");
   }
@@ -423,42 +489,62 @@ function drawLane(x, depth, surface, scale, index, laneWidth, time) {
 
 function drawMiner(x, foot, index, pose) {
   const tint = colors[index];
-  const top = foot - 35;
+  const [hatLight, hatShade] = HARDHATS[index];
+  const top = foot - MINER_HEIGHT;
   const lit = solo || index === player;
-  glow(x + 8, top + 9, lit ? 46 : 31, lit ? "#ffdd9670" : "#ffdd963d");
-  rect(x - 12, foot + 1, 24, 3, "#00000055");
-  rect(x - 10, top + 3, 21, 9, "#213029");
-  rect(x - 8, top, 17, 5, tint);
-  rect(x - 12, top + 5, 24, 5, tint);
-  rect(x - 8, top + 10, 16, 10, "#c18a65");
-  rect(x - 8, top + 10, 4, 10, "#926149");
-  rect(x + 3, top + 12, 3, 3, "#2b3023");
-  rect(x + 5, top + 4, 5, 5, "#fff2b6");
-  rect(x - 10, top + 20, 21, 9, tint);
-  rect(x - 12, top + 22, 5, 9, "#baa16e");
-  rect(x - 5, top + 20, 4, 9, "#435647");
-  rect(x + 4, top + 20, 4, 9, "#435647");
-  rect(x - 8, top + 29, 16, 5, "#3f5144");
-  rect(x - 9, foot - 3, 8, 4, "#292e29");
-  rect(x + 2, foot - 3, 8, 4, "#292e29");
-  if (pose === 1) { // picareta erguida
-    rect(x + 9, top + 11, 5, 5, "#c18a65");
-    rect(x + 12, top - 5, 3, 17, "#8b694d");
-    rect(x + 6, top - 7, 13, 3, "#d7dcd1");
-    rect(x + 17, top - 5, 3, 4, "#a0aea5");
-  } else if (pose === 2) { // golpe no chão
-    rect(x + 11, top + 22, 5, 5, "#c18a65");
-    rect(x + 15, top + 23, 8, 3, "#8b694d");
-    rect(x + 21, top + 20, 3, 12, "#d7dcd1");
-    rect(x + 23, top + 30, 3, 4, "#a0aea5");
-  } else if (pose === 3) { // coçando a cabeça
-    rect(x + 9, top + 12, 4, 10, tint);
-    rect(x + 8, top + 6, 5, 5, "#c18a65");
+  glow(x + 7, top + 3, lit ? 39 : 28, lit ? "#ffdd9652" : "#ffdd9634");
+  rect(x - 12, foot + 1, 27, 2, "#00000055");
+
+  voxel(x - 8, foot - 13, 7, 13, 3, "#44536a", "#647189", "#30384b");
+  voxel(x + 1, foot - 13, 7, 13, 3, "#4f6077", "#6a7990", "#293547");
+  rect(x - 8, foot - 5, 7, 5, "#282126");
+  rect(x + 1, foot - 5, 7, 5, "#30262a");
+  rect(x - 8, foot - 1, 7, 1, "#191b24");
+  rect(x + 1, foot - 1, 7, 1, "#191b24");
+
+  voxel(x - 8, top + 16, 16, 14, 4, "#866047", "#ad8158", "#604635");
+  rect(x - 6, top + 17, 3, 10, tint);
+  rect(x + 3, top + 17, 3, 10, hatShade);
+  rect(x - 5, top + 24, 10, 3, "#dbb573");
+  rect(x - 8, top + 28, 16, 2, "#392f2a");
+  rect(x - 1, top + 28, 3, 2, "#e1c390");
+  voxel(x - 13, top + 18, 5, 12, 2, "#a27053", "#ca9468", "#704735");
+  rect(x - 13, top + 18, 5, 5, "#634b42");
+
+  // O rosto e a aba do capacete conservam faces cúbicas em todas as poses.
+  voxel(x - 10, top, 18, 17, 4, "#ce976f", "#eab782", "#8f5d46");
+  rect(x - 10, top + 4, 3, 12, "#9c664d");
+  rect(x + 8, top + 7, 3, 5, "#bb8764");
+  rect(x - 6, top + 8, 4, 3, "#fff1dd");
+  rect(x + 1, top + 8, 4, 3, "#fff1dd");
+  rect(x - 4, top + 8, 2, 3, "#25252d");
+  rect(x + 3, top + 8, 2, 3, "#25252d");
+  rect(x - 1, top + 12, 3, 1, "#9d624d");
+  rect(x - 3, top + 15, 8, 1, "#6c443a");
+  voxel(x - 11, top, 20, 6, 4, tint, hatLight, hatShade);
+  rect(x - 11, top + 5, 21, 1, hatShade);
+  voxel(x + 2, top + 1, 6, 4, 1, "#f9dc95", "#fff8cd", "#bd9056");
+  rect(x + 3, top + 1, 3, 2, "#fff7d3");
+
+  if (pose === 1) {
+    voxel(x + 10, top + 9, 5, 11, 2, "#bd875e", "#e2b082", "#80523e");
+    rect(x + 12, top - 7, 3, 17, "#937250");
+    voxel(x + 5, top - 7, 14, 3, 2, "#bdc7c6", "#e5ece6", "#788080");
+    rect(x + 17, top - 4, 3, 4, "#a0aea5");
+  } else if (pose === 2) {
+    voxel(x + 9, top + 24, 9, 5, 2, "#bd875e", "#e2b082", "#80523e");
+    rect(x + 16, top + 25, 9, 3, "#937250");
+    voxel(x + 22, top + 21, 3, 12, 2, "#bdc7c6", "#e5ece6", "#788080");
+    rect(x + 24, top + 33, 3, 4, "#a0aea5");
+  } else if (pose === 3) {
+    voxel(x + 10, top + 9, 5, 12, 2, "#bd875e", "#e2b082", "#80523e");
+    rect(x + 10, top + 16, 5, 5, "#634b42");
   } else {
-    rect(x + 11, top + 23, 5, 5, "#c18a65");
-    rect(x + 15, top + 16, 3, 14, "#8b694d");
-    rect(x + 12, top + 16, 12, 3, "#d7dcd1");
-    rect(x + 22, top + 18, 3, 4, "#a0aea5");
+    voxel(x + 9, top + 19, 5, 11, 2, "#bd875e", "#e2b082", "#80523e");
+    rect(x + 9, top + 19, 5, 6, "#634b42");
+    rect(x + 15, top + 19, 3, 14, "#937250");
+    voxel(x + 11, top + 19, 13, 3, 2, "#bdc7c6", "#e5ece6", "#788080");
+    rect(x + 22, top + 22, 3, 4, "#a0aea5");
   }
 }
 
@@ -869,15 +955,16 @@ function render(time) {
       if (age < (big ? 1400 : length)) reacting = true;
       if (big && age < 1400) drawSparkles(x, surface + drawn[index] * scale - 30, time, index);
     }
-    const foot = surface + drawn[index] * scale;
-    drawMiner(x, foot - Math.round(hop), index, pose);
+    const foot = surface + drawn[index] * scale - Math.round(hop);
+    const head = foot - MINER_HEIGHT - CUBE_EDGE;
+    drawMiner(x, foot, index, pose);
     if (mood && !job && time - mood.at < 3000) {
-      if (mood.kind === "wrong") drawBubble(x, foot - 35, "?");
-      else if (mood.kind === "timeout") drawBubble(x, foot - 35, "Zzz");
+      if (mood.kind === "wrong") drawBubble(x, head, "?");
+      else if (mood.kind === "timeout") drawBubble(x, head, "Zzz");
       if (mood.kind === "wrong" || mood.kind === "timeout") reacting = true;
     }
     viewport.style.setProperty(`--miner-${index}-x`, `${(x * 100 / width).toFixed(2)}%`);
-    viewport.style.setProperty(`--miner-${index}-y`, `${((foot - 36) * 100 / height).toFixed(2)}%`);
+    viewport.style.setProperty(`--miner-${index}-y`, `${(head * 100 / height).toFixed(2)}%`);
   });
   if (!swingHit && swing >= 140) {
     swingHit = true;
