@@ -47,7 +47,7 @@ export const categories = ${JSON.stringify(catalog.categories)};
 export const pool = ${JSON.stringify(pool)};`,
   "text/javascript; charset=utf-8"
 ];
-assets["/crafting-textures.js"] = ["export default new Set();", "text/javascript; charset=utf-8"];
+assets["/crafting-textures.js"] = ["export default new Map();", "text/javascript; charset=utf-8"];
 const rooms = (await readFile("rooms.js", "utf8")).replace(/^import .*\r?\n/gm, "");
 const craftingRules = assets["/crafting-rules.js"][0].replace(/^export /gm, "");
 const craftingServer = (await readFile("crafting-server.js", "utf8"))
