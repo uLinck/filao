@@ -1,5 +1,5 @@
 import { layerName, setMineDepths } from "./mine.js";
-import { dayKey, rarityName, recordGame, shareText, streakOn } from "./stats.js";
+import { achievements, dayKey, rarityName, recordGame, shareText, streakOn, unlock, untilNextDay } from "./stats.js";
 import * as catalog from "./catalog.js";
 
 const { categories, version } = catalog;
@@ -80,6 +80,10 @@ let queuedRules = null;
 let sentAnswer = null;
 let lastTick = "";
 let lobbySeats = 0;
+// Revelação em andamento: cada assento conta os blocos que mine.js já quebrou (filao:dig) até terminar (filao:dug).
+let dig = null;
+// Conquistas e itens desta partida, para a tela final.
+let match = { room: "", unlocked: [], items: new Map() };
 
 // Eventos para áudio e efeitos (audio.js): document.addEventListener("filao:result", ...).
 function emit(name, detail = {}) {
@@ -142,15 +146,55 @@ function statsItems(mode) {
   return [`Sequência: ${streak} ${streak === 1 ? "dia" : "dias"}`, ...items, ...stats.day === today ? [] : ["Jogue hoje para manter"]];
 }
 
-function countUp(element, total, format) {
-  const start = performance.now() + 120;
-  const frame = now => {
-    if (!element.isConnected) return;
-    const progress = calm.matches ? 1 : Math.min(1, Math.max(0, (now - start) / 750));
-    setText(element, format(Math.round(total * (1 - (1 - progress) ** 3))));
-    if (progress < 1) requestAnimationFrame(frame);
-  };
-  frame(performance.now());
+function pop(element, size = 1.15) {
+  if (!calm.matches) element?.animate([{ scale: 1 }, { scale: size }, { scale: 1 }], { duration: 320, easing: "cubic-bezier(.34, 1.56, .64, 1)" });
+}
+
+function ownResults() {
+  return view.history.filter(entry => Array.isArray(entry?.results)).map(entry => entry.results[Math.max(0, view.you)]);
+}
+
+function achievementItem({ title, description }, locked = false) {
+  const item = document.createElement("li");
+  item.className = "achievement";
+  item.toggleAttribute("data-locked", locked);
+  const icon = document.createElement("i");
+  icon.setAttribute("aria-hidden", "true");
+  const text = document.createElement("div");
+  const name = Object.assign(document.createElement("strong"), { textContent: title });
+  const note = Object.assign(document.createElement("span"), { textContent: locked ? `Bloqueada · ${description}` : description });
+  text.append(name, note);
+  item.append(icon, text);
+  return item;
+}
+
+function checkAchievements(facts) {
+  const { stats, unlocked } = unlock(loadStats(), facts);
+  if (!unlocked.length) return;
+  local.set(statsKey, stats);
+  for (const { id, title, description } of unlocked) {
+    match.unlocked.push(id);
+    const toast = document.createElement("div");
+    toast.className = "toast";
+    toast.append(Object.assign(document.createElement("small"), { textContent: "Conquista desbloqueada!" }),
+      Object.assign(document.createElement("strong"), { textContent: title }),
+      Object.assign(document.createElement("span"), { textContent: description }));
+    $("#toasts").append(toast);
+    setTimeout(() => toast.remove(), 5_500);
+    emit("achievement", { id, title, description });
+  }
+}
+
+function openAchievements() {
+  const owned = loadStats().achievements ?? [];
+  setText($("#achievements-count"), `${owned.length} de ${achievements.length} desbloqueadas`);
+  $("#achievement-list").replaceChildren(...achievements.map(entry => achievementItem(entry, !owned.includes(entry.id))));
+  $("#achievements").showModal();
+}
+
+function tickCountdown() {
+  const element = !view && inPanel("#daily-countdown");
+  if (element && !element.hidden) setText(element, `Novo desafio em ${new Date(untilNextDay()).toISOString().slice(11, 19)}`);
 }
 
 function error(message = "") {
@@ -380,6 +424,8 @@ function applyView(data) {
 }
 
 function clearOverlays() {
+  clearTimeout(dig?.timer);
+  dig = null;
   hud.hidden = true;
   hud.replaceChildren();
   reward.hidden = true;
@@ -423,6 +469,9 @@ function showHome({ code = "", nickname = "", challenge = "", goal = null, rules
   const intro = inPanel("#intro");
   const known = loadStats();
   intro.hidden = Boolean(known.played || known.introClosed);
+  const trophies = inPanel("#achievements-open");
+  trophies.textContent = `Conquistas ${(known.achievements ?? []).length}/${achievements.length}`;
+  trophies.addEventListener("click", openAchievements);
   inPanel("#intro-close").addEventListener("click", () => {
     local.set(statsKey, { ...loadStats(), introClosed: true });
     intro.hidden = true;
@@ -462,6 +511,8 @@ function showHome({ code = "", nickname = "", challenge = "", goal = null, rules
     const chips = statsItems(mode);
     fillChips(inPanel("#home-stats"), chips);
     inPanel("#home-stats").hidden = !chips.length;
+    inPanel("#daily-countdown").hidden = mode !== "daily";
+    tickCountdown();
     editor.hidden = !editable();
     setEditorDuel(editor, duel);
     fixed.hidden = editable() || joining;
@@ -623,29 +674,143 @@ function renderDepths() {
     miners.dataset.seats = count;
     miners.style.setProperty("--seats", count);
   }
-  const asking = !solo && view?.phase === "question";
-  const depths = Array.from(miners.children, (card, index) => {
-    const player = view?.players[index];
-    const name = solo ? "Você" : player?.name ?? "Vaga livre";
-    const label = card.querySelector(".player-name");
-    setText(label, name);
-    label.title = name;
-    card.querySelector(".miner-self").hidden = solo || !player || view.you !== index;
-    const depth = player?.depth ?? 0;
-    setText(card.querySelector("strong"), String(depth));
-    const altitude = card.querySelector(".altitude");
-    const state = asking && player ? (view.answered[index] ? "answered" : "waiting") : "";
-    setText(altitude, state === "answered" ? "Respondeu" : state ? "Pensando…" : `Y ${64 - depth}`);
-    altitude.dataset.state = state;
-    return depth;
-  });
-  setText($("#layer"), layerName(Math.max(...depths)));
+  paintMiners();
+  const depths = Array.from(miners.children, (_, index) => view?.players[index]?.depth ?? 0);
   setMineDepths(depths, {
     solo,
     guides: view?.phase === "question",
     tags: !solo && view?.phase === "reveal",
     player: view?.you ?? 0
   });
+}
+
+// Cartões dos mineradores: profundidade ao vivo durante a escavação e coroa para quem lidera sozinho.
+function paintMiners() {
+  const solo = game.dataset.play === "solo";
+  const asking = !solo && view?.phase === "question";
+  const shown = Array.from(miners.children, (card, index) => {
+    const player = view?.players[index];
+    const name = solo ? "Você" : player?.name ?? "Vaga livre";
+    const label = card.querySelector(".player-name");
+    setText(label, name);
+    label.title = name;
+    card.querySelector(".miner-self").hidden = solo || !player || view.you !== index;
+    const live = dig?.seats[index];
+    const depth = live ? live.from + live.gained : player?.depth ?? 0;
+    setText(card.querySelector("strong"), String(depth));
+    const altitude = card.querySelector(".altitude");
+    const state = asking && player ? (view.answered[index] ? "answered" : "waiting") : "";
+    setText(altitude, state === "answered" ? "Respondeu" : state ? "Pensando…" : `Y ${64 - depth}`);
+    altitude.dataset.state = state;
+    return player ? depth : -1;
+  });
+  const best = Math.max(...shown);
+  const unique = shown.filter(depth => depth === best).length === 1;
+  Array.from(miners.children).forEach((card, index) => {
+    const lead = !solo && unique && best > 0 && shown[index] === best;
+    card.querySelector(".miner-lead").hidden = !lead;
+    card.toggleAttribute("data-lead", lead);
+  });
+  setText($("#layer"), layerName(Math.max(0, best)));
+}
+
+// Marcadores das rodadas (raridade de cada uma) e a sequência de acertos; revealed = rodadas já mostradas.
+function paintProgress(revealed) {
+  const track = inHud("[data-track]");
+  if (!track) return 0;
+  const results = ownResults().slice(0, revealed);
+  if (track.children.length !== view.rounds) {
+    track.replaceChildren(...Array.from({ length: view.rounds }, () => document.createElement("li")));
+  }
+  Array.from(track.children).forEach((marker, index) => {
+    const result = results[index];
+    marker.dataset.tier = index >= results.length ? "" : result?.blocks ? normalized(rarityName(result.blocks)) : "erro";
+    marker.toggleAttribute("data-current", index === view.round);
+  });
+  const streak = results.length - 1 - results.findLastIndex(result => !result?.blocks);
+  const combo = inHud("[data-combo]");
+  combo.hidden = streak < 2;
+  setText(combo, `${streak} seguidas`);
+  return streak;
+}
+
+function startDig(fresh) {
+  const live = fresh && !calm.matches;
+  const seats = view.results.map((result, seat) => ({
+    blocks: result.blocks,
+    from: Math.max(0, (view.players[seat]?.depth ?? 0) - result.blocks),
+    gained: 0,
+    done: !live || !result.blocks
+  }));
+  dig = { seats, own: Math.max(0, view.you), live, fresh, tier: "", ownShown: false, listShown: false, timer: 0 };
+  // Se mine.js não avisar o fim (filao:dug), a revelação termina sozinha.
+  if (live) dig.timer = setTimeout(() => seats.forEach((_, seat) => dug(seat)), Math.max(...seats.map(seat => seat.blocks)) * 450 + 1_500);
+  syncDig();
+}
+
+function dug(seat) {
+  const state = dig?.seats[seat];
+  if (!state || state.done) return;
+  state.done = true;
+  syncDig();
+  if (dig?.live) pop(view.mode === "duel" ? tags.children[seat] : reward, 1.22);
+}
+
+function syncDig() {
+  if (!dig) return;
+  for (const state of dig.seats) if (state.done) state.gained = state.blocks;
+  const own = dig.seats[dig.own];
+  const ownResult = view.results[dig.own];
+  const tier = own?.gained >= 8 ? normalized(rarityName(own.gained)) : "";
+  if (tier !== dig.tier) {
+    dig.tier = tier;
+    if (dig.live && tier) {
+      if (view.mode !== "duel" && !own.done) pop(reward);
+      emit("rarity", { rarity: tier });
+    }
+  }
+  if (view.mode === "duel") {
+    for (const tag of tags.children) {
+      const state = dig.seats[tag.dataset.seat];
+      setText(tag.firstChild, `+${state.gained}`);
+      tag.dataset.state = state.done ? "done" : "digging";
+    }
+  } else if (ownResult) {
+    paintReward(ownResult, own);
+  }
+  paintMiners();
+  if (own?.done && !dig.ownShown) {
+    dig.ownShown = true;
+    const streak = paintProgress(view.history.length);
+    if (dig.fresh && ownResult?.blocks && streak >= 2) {
+      pop(inHud("[data-combo]"), 1.3);
+      emit("combo", { count: streak });
+    }
+    checkAchievements({ results: ownResults(), depth: view.players[dig.own]?.depth ?? 0 });
+  }
+  if (!dig.listShown && dig.seats.every(state => state.done)) {
+    dig.listShown = true;
+    inPanel("#reveal-details").hidden = false;
+    inPanel("#dig-status").hidden = true;
+  }
+}
+
+function paintReward(result, state) {
+  const [headline, label] = reward.children;
+  reward.dataset.state = state.done ? "done" : "digging";
+  reward.dataset.tier = state.gained ? normalized(rarityName(state.gained)) : "";
+  if (!result.blocks) {
+    setText(headline, result.kind === "timeout" ? "Tempo esgotado" : "Resposta incorreta");
+    setText(label, "0 blocos");
+    label.dataset.rarity = "sem blocos";
+    return;
+  }
+  setText(headline, `+${state.gained} ${state.gained === 1 ? "bloco" : "blocos"}`);
+  const name = !state.done ? (state.gained ? rarityName(state.gained) : "Cavando…")
+    : result.kind === "duplicate" ? "Resposta repetida" : rarityName(result.blocks);
+  setText(label, name);
+  if (state.gained) label.dataset.rarity = normalized(state.done ? rarityOf(result) : name);
+  else delete label.dataset.rarity;
 }
 
 function render() {
@@ -656,11 +821,14 @@ function render() {
   if (rendered !== screen) {
     // Só conta a partida quando o fim acontece nesta aba: recarregar a tela final não conta de novo.
     const ended = view.phase === "finished" && rendered.startsWith("reveal/");
+    // A escavação só é ao vivo quando a revelação vem da pergunta, nesta aba (recarregar mostra o final na hora).
+    const fresh = rendered === `question/${view.round}`;
     rendered = screen;
     error();
     clearOverlays();
+    if (match.room !== room || (view.phase === "question" && view.round === 0)) match = { room, unlocked: [], items: new Map() };
     if (view.phase === "lobby") renderLobby();
-    if (view.phase === "question" || view.phase === "reveal") renderRound();
+    if (view.phase === "question" || view.phase === "reveal") renderRound(fresh);
     if (view.phase === "finished") renderFinish(ended);
     const target = view.phase === "question"
       ? matchMedia("(pointer: fine)").matches ? inPanel("#search") : inHud("[data-heading]")
@@ -924,18 +1092,7 @@ function outcomeItem(seat, result, rules) {
 function showReward(result) {
   reward.hidden = false;
   reward.className = `round-reward ${result.blocks ? "gain" : "no-gain"}`;
-  reward.dataset.tier = result.blocks ? normalized(rarityName(result.blocks)) : "";
-  const headline = document.createElement("strong");
-  const format = blocks => `+${blocks} ${blocks === 1 ? "bloco" : "blocos"}`;
-  const count = document.createElement("span");
-  count.setAttribute("aria-hidden", "true");
-  if (result.blocks) headline.append(count, Object.assign(document.createElement("span"), { className: "sr-only", textContent: format(result.blocks) }));
-  else headline.textContent = result.kind === "timeout" ? "Tempo esgotado" : "Resposta incorreta";
-  const rarity = document.createElement("span");
-  rarity.textContent = result.kind === "duplicate" ? "Resposta repetida" : result.blocks ? rarityName(result.blocks) : "0 blocos";
-  rarity.dataset.rarity = normalized(rarityOf(result));
-  reward.replaceChildren(headline, rarity);
-  if (result.blocks) countUp(count, result.blocks, format);
+  reward.replaceChildren(document.createElement("strong"), document.createElement("span"));
 }
 
 function renderTags() {
@@ -950,7 +1107,6 @@ function renderTags() {
     tag.style.setProperty("--x", `var(--miner-${seat}-x)`);
     tag.style.setProperty("--y", `var(--miner-${seat}-y)`);
     const blocks = document.createElement("b");
-    blocks.textContent = `+${result.blocks}`;
     const answer = document.createElement("span");
     answer.textContent = result.kind === "timeout" ? "Sem resposta" : result.name;
     tag.append(blocks, answer);
@@ -986,7 +1142,7 @@ function renderInsights() {
     : `Raridade calculada com ${sampled} respostas válidas do dia.`;
 }
 
-function renderRound() {
+function renderRound(fresh = false) {
   template("round");
   hud.replaceChildren($("#hud-template").content.cloneNode(true));
   hud.hidden = false;
@@ -996,9 +1152,11 @@ function renderRound() {
   inHud("[data-heading]").textContent = view.question.prompt;
   inHud("#time-bar").max = rules.seconds;
   if (view.phase === "question") {
+    paintProgress(view.history.length);
     setupAnswer(rules.hints);
     return;
   }
+  paintProgress(view.history.length - 1);
   inPanel("#answer-form").hidden = true;
   inPanel("#reveal").hidden = false;
   if (view.mode === "duel") renderTags();
@@ -1006,6 +1164,9 @@ function renderRound() {
   inPanel("#reveal .section-title").hidden = view.mode !== "duel";
   inPanel("#outcomes").append(...view.results.map((result, seat) => outcomeItem(seat, result, rules)));
   renderInsights();
+  inPanel("#reveal-details").hidden = true;
+  inPanel("#dig-status").hidden = false;
+  startDig(fresh);
   inPanel("#continue").addEventListener("click", () => act("ready"));
 }
 
@@ -1087,7 +1248,9 @@ function renderFinish(ended) {
     const verb = winners.length > 1 ? "cavaram" : "cavou";
     description.textContent = `${names} ${verb} ${best} ${best === 1 ? "bloco" : "blocos"} e ${winners.length > 1 ? "chegaram" : "chegou"} mais fundo.`;
   } else {
-    heading.textContent = `${best} ${best === 1 ? "bloco cavado" : "blocos cavados"}`;
+    // Número na fonte --display: na fonte pixel os dígitos ficam ambíguos.
+    heading.replaceChildren(Object.assign(document.createElement("span"), { className: "title-number", textContent: best }),
+      ` ${best === 1 ? "bloco cavado" : "blocos cavados"}`);
     description.textContent = `Você terminou em Y ${64 - best}, na camada ${layerName(best).toLowerCase()}.`;
     if (challengeGoal !== null) {
       const comparison = best === challengeGoal ? "Você igualou a marca." :
@@ -1107,7 +1270,15 @@ function renderFinish(ended) {
     local.set(statsKey, stats);
     inPanel("#record-badge").hidden = !record;
     if (record) emit("record", { mode, blocks });
+    const { won, tie, players } = finishDetail();
+    checkAchievements({ results: ownResults(), depth: blocks, finished: true, mode: view.mode, won, tie, players, streak: mode === "daily" ? stats.streak : 0 });
   }
+  const earned = achievements.filter(({ id }) => match.unlocked.includes(id));
+  inPanel("#finish-achievements").hidden = !earned.length;
+  inPanel("#finish-achievements ul").append(...earned.map(entry => achievementItem(entry)));
+  const items = [...match.items].sort((a, b) => b[1] - a[1]).map(([label, count]) => `${count} ${label}`);
+  inPanel("#finish-items").hidden = !items.length;
+  inPanel("#finish-items").textContent = `Itens coletados: ${items.join(", ")}`;
   const chips = duel ? [] : statsItems(mode);
   fillChips(inPanel("#finish-stats"), chips);
   inPanel("#finish-stats").hidden = !chips.length;
@@ -1223,6 +1394,7 @@ function syncControls() {
 }
 
 function updateTimer() {
+  tickCountdown();
   if (!view) return;
   const timer = hud.hidden ? null : inHud("#seconds");
   if (timer) {
@@ -1286,6 +1458,20 @@ function fitKeyboard() {
   window.scrollBy(0, $(".mine-viewport").getBoundingClientRect().top - screen.offsetTop);
 }
 window.visualViewport?.addEventListener("resize", fitKeyboard);
+// Escavação bloco a bloco (mine.js): o placar da revelação acompanha cada bloco quebrado.
+document.addEventListener("filao:dig", ({ detail }) => {
+  const state = dig?.seats[detail?.seat];
+  if (!state || state.done) return;
+  state.gained = Math.min(state.blocks, Math.max(state.gained, Number(detail.gained) || 0));
+  syncDig();
+});
+document.addEventListener("filao:dug", ({ detail }) => dug(detail?.seat));
+document.addEventListener("filao:drop", ({ detail }) => {
+  if (!detail?.self || !view) return;
+  const label = detail.label ?? detail.item;
+  if (label) match.items.set(label, (match.items.get(label) ?? 0) + 1);
+  if (detail.item === "diamante") checkAchievements({ diamond: true });
+});
 document.addEventListener("focusin", fitKeyboard);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
 setInterval(poll, 950);
