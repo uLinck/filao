@@ -18,18 +18,52 @@
       <button class="outline-button" id="craft-help" type="button">Como jogar</button>
     </header>
 
-    <h1>Crafting</h1>
-    <form id="craft-setup" class="craft-panel craft-setup">
-      <div class="field">
-        <label for="craft-total">Quantas rodadas?</label>
-        <input id="craft-total" type="number" min="1" max="20" value="5" required>
+    <section class="craft-panel craft-mode" aria-labelledby="craft-mode-title">
+      <nav class="mode-switch" aria-label="Modo do Crafting">
+        <a href="/crafting?modo=dia" data-craft-mode="dia">Do dia</a>
+        <a href="/crafting" data-craft-mode="livre" aria-current="page">Livre</a>
+        <a href="/crafting?modo=duelo" data-craft-mode="duelo">Duelo</a>
+      </nav>
+      <h1 id="craft-mode-title">Crafting Livre</h1>
+      <p id="craft-mode-description">Sorteie uma sequência de receitas e escolha quantas rodadas jogar.</p>
+      <form id="craft-setup" class="craft-setup">
+        <div class="field" id="craft-rounds-field">
+          <label for="craft-total">Quantas rodadas?</label>
+          <input id="craft-total" type="number" min="1" max="20" value="5" required>
+        </div>
+        <div class="field" id="craft-nick-field" hidden>
+          <label for="craft-nick">Seu apelido</label>
+          <input id="craft-nick" maxlength="20" autocomplete="nickname" disabled>
+        </div>
+        <div class="field" id="craft-invite-field" hidden>
+          <label for="craft-invite">Código de convite</label>
+          <input id="craft-invite" maxlength="8" pattern="[A-Fa-f0-9]{8}" placeholder="Deixe vazio para criar sala" autocomplete="off" spellcheck="false" disabled>
+        </div>
+        <button class="primary-button" id="craft-start" type="submit">Começar partida</button>
+      </form>
+    </section>
+
+    <section class="craft-panel craft-duel" id="craft-duel" aria-labelledby="craft-duel-title" hidden>
+      <div class="craft-table-head">
+        <h2 id="craft-duel-title">Sala de Crafting</h2>
+        <a class="text-button mode-menu-link" href="/crafting?modo=duelo">Outra sala</a>
       </div>
-      <button class="primary-button" type="submit">Começar partida</button>
-    </form>
+      <div id="craft-lobby" hidden>
+        <p id="craft-room-code"></p>
+        <label for="craft-invite-url">Link de convite</label>
+        <div class="invite-row">
+          <input id="craft-invite-url" type="url" readonly>
+          <button class="outline-button" id="craft-copy" type="button">Copiar</button>
+        </div>
+      </div>
+      <ul id="craft-players"></ul>
+      <button class="primary-button" id="craft-duel-start" type="button" hidden>Começar duelo</button>
+    </section>
 
     <div class="craft-meta" id="craft-meta" hidden>
       <strong id="craft-round"></strong>
       <span id="craft-count">0/10 tentativas</span>
+      <span id="craft-clock" hidden></span>
     </div>
 
     <p id="craft-status" class="craft-status" role="status"></p>
@@ -83,7 +117,7 @@
       <h2 id="craft-instructions-title">Como jogar</h2>
       <form method="dialog"><button class="outline-button">Fechar</button></form>
     </div>
-    <p>Escolha quantas rodadas quer jogar. Cada rodada sorteia uma receita secreta e mantém a mesma paleta durante as 10 tentativas.</p>
+    <p id="craft-help-mode">Escolha quantas rodadas quer jogar. A paleta fica fixa durante as 10 tentativas de cada rodada.</p>
     <ol class="rules-list">
       <li>Escolha um ingrediente da paleta e clique em uma casa da mesa 3×3. Para preencher várias casas, segure o botão esquerdo e passe por elas. Para retirar um item, clique de novo nele com o mesmo ingrediente selecionado ou use o botão direito.</li>
       <li>Clique no resultado ou pressione Enter para testar. Só receitas que existem gastam tentativa.</li>

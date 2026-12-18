@@ -5,6 +5,14 @@ import { createCraftIcon } from "./crafting-icons.js";
 const $ = selector => document.querySelector(selector);
 const findRecipe = recipeLookup(catalog.recipes);
 const storageKey = "filao.crafting.match";
+const dailyKey = "filao.crafting.daily";
+const query = new URLSearchParams(location.search);
+const modes = {
+  dia: ["Crafting do Dia", "Descubra a mesma receita que os outros jogadores. O desafio muda à meia-noite de Brasília.", "Jogar desafio"],
+  livre: ["Crafting Livre", "Sorteie uma sequência de receitas e escolha quantas rodadas jogar.", "Começar partida"],
+  duelo: ["Duelo de Crafting", "Jogue com 2 a 4 pessoas. Todos recebem a mesma receita por rodada e têm até 3 minutos para descobri-la.", "Criar sala"]
+};
+const mode = Object.hasOwn(modes, query.get("modo")) ? query.get("modo") : "livre";
 const markLabels = { absent: "Fora da receita ou em excesso", present: "Em outra casa", exact: "Certo" };
 const markSymbols = { absent: "×", present: "↔", exact: "✓" };
 const markRanks = { absent: 1, present: 2, exact: 3 };
@@ -27,6 +35,12 @@ let feedback = null;
 let roundState;
 let busy = false;
 let mouseStroke = null;
+let duel;
+let duelKey;
+let duelCode = query.get("sala")?.toUpperCase() ?? "";
+let duelRequestId = 0;
+let pendingPoll = false;
+let duelDeadline = 0;
 
 function itemTile(tile, item, mark, empty = "") {
   const name = item ?? "";
@@ -64,7 +78,7 @@ function makeTile(tag = "button") {
 const slots = board.map((_, index) => {
   const tile = makeTile();
   tile.addEventListener("pointerdown", event => {
-    if (event.pointerType !== "mouse" || event.button !== 0 || !selected || busy || roundState?.finished) return;
+    if (event.pointerType !== "mouse" || event.button !== 0 || !selected || editingLocked()) return;
     const eraseOnClick = board[index] === selected;
     mouseStroke = { pointerId: event.pointerId, item: selected, start: index, eraseOnClick, moved: false, pressed: true };
     if (!eraseOnClick) place(index, selected);
@@ -128,7 +142,7 @@ function showPalette(items) {
 function renderSelection() {
   for (const [item, tile] of palette) {
     tile.setAttribute("aria-pressed", item === selected);
-    tile.disabled = busy;
+    tile.disabled = editingLocked();
   }
   $("#craft-selection").textContent = selected
     ? `${catalog.names[selected]} · clique ou arraste pela mesa.`
@@ -144,21 +158,25 @@ function renderBoard() {
     itemTile(tile, ingredient, mark);
     tile.title = tileName(ingredient, mark);
     tile.setAttribute("aria-label", `Casa ${index + 1} · ${tile.title}`);
-    tile.disabled = busy;
+    tile.disabled = editingLocked();
   });
   itemTile(result, item, null, "?");
-  result.disabled = busy || !recipe || Boolean(feedback);
+  result.disabled = editingLocked() || !recipe || Boolean(feedback);
   result.setAttribute("aria-label", item ? `Testar receita · ${catalog.names[item]}` : "Nenhuma receita válida");
   $("#craft-result-name").textContent = item
     ? `${count > 1 ? `${count}× ` : ""}${catalog.names[item]}`
     : "Resultado";
-  clear.disabled = busy || !board.some(Boolean);
+  clear.disabled = editingLocked() || !board.some(Boolean);
   renderSelection();
   return recipe;
 }
 
+function editingLocked() {
+  return busy || roundState?.finished || duel?.progress?.finished;
+}
+
 function place(index, item) {
-  if (busy || roundState?.finished) return;
+  if (editingLocked()) return;
   board[index] = item;
   feedback = null;
   status.textContent = renderBoard() ? "Clique no resultado ou pressione Enter para testar." : "";
@@ -198,20 +216,22 @@ function renderHistory(attempts) {
 function renderGame(state, message = "") {
   roundState = state;
   const { finished } = state;
+  const waiting = duel?.phase === "playing" && duel.progress.finished;
   $("#craft-round").textContent = `Rodada ${match.round}/${match.total}`;
   $("#craft-count").textContent = `${guesses.length}/${MAX_ATTEMPTS} tentativas`;
   renderHistory(state.attempts);
-  inventory.hidden = finished;
-  table.hidden = finished;
+  inventory.hidden = finished || waiting;
+  table.hidden = finished || waiting;
   $("#craft-finish").hidden = !finished;
   if (finished) {
     const { result, count, cells } = state.solution;
-    $("#craft-finish-title").textContent = state.won ? "Receita descoberta!" : "As 10 tentativas acabaram";
+    $("#craft-finish-title").textContent = state.won ? "Receita descoberta!"
+      : state.timedOut ? "O tempo da rodada acabou" : "As 10 tentativas acabaram";
     $("#craft-solution").textContent = `Receita da rodada · ${count > 1 ? `${count}× ` : ""}${catalog.names[result]}`;
     const wins = match.results.filter(Boolean).length + Number(state.won);
     const last = match.round === match.total;
-    $("#craft-score").textContent = `${last ? "Placar final" : "Placar"} · ${wins}/${match.round} receitas descobertas`;
-    $("#craft-next").textContent = last ? "Nova partida" : "Próxima rodada";
+    $("#craft-score").textContent = duel ? duelResult(duel) : `${last ? "Placar final" : "Placar"} · ${wins}/${match.round} receitas descobertas`;
+    $("#craft-next").textContent = last ? (mode === "livre" ? "Nova partida" : "Voltar ao menu") : "Próxima rodada";
     const solution = cells.map((item, index) => {
       const tile = makeTile("span");
       itemTile(tile, item);
@@ -222,7 +242,7 @@ function renderGame(state, message = "") {
     });
     $("#craft-solution-grid").replaceChildren(...solution);
   }
-  status.textContent = finished ? "" : message;
+  status.textContent = waiting ? "Você terminou. Aguardando os outros jogadores…" : finished ? "" : message;
   renderBoard();
 }
 
@@ -238,14 +258,17 @@ async function evaluate(proposed) {
 }
 
 function saveMatch() {
+  if (mode === "duelo") return;
   try {
-    sessionStorage.setItem(storageKey, JSON.stringify(match));
+    const storage = mode === "dia" ? localStorage : sessionStorage;
+    storage.setItem(mode === "dia" ? dailyKey : storageKey, JSON.stringify(match));
   } catch { /* A partida continua nesta aba. */ }
 }
 
 function restoreMatch() {
   try {
-    const saved = JSON.parse(sessionStorage.getItem(storageKey));
+    const storage = mode === "dia" ? localStorage : sessionStorage;
+    const saved = JSON.parse(storage.getItem(mode === "dia" ? dailyKey : storageKey));
     if (typeof saved?.run === "string" && Number.isInteger(saved.total) && saved.total <= MAX_ROUNDS
         && Number.isInteger(saved.round) && saved.round >= 1 && saved.round <= saved.total
         && Array.isArray(saved.guesses) && Array.isArray(saved.results)) return saved;
@@ -271,10 +294,13 @@ async function load() {
   $("#craft-history-panel").hidden = true;
   status.textContent = "Preparando a bancada…";
   try {
-    const params = new URLSearchParams({ run: match.run, round: match.round });
+    const dailyMatch = mode === "dia";
+    const params = new URLSearchParams(dailyMatch ? { mode: "daily", round: 1 } : { run: match.run, round: match.round });
     const response = await fetch(`/api/crafting?${params}`, { cache: "no-store" });
     if (!response.ok) throw new Error();
-    showPalette((await response.json()).palette);
+    const { palette: items, run } = await response.json();
+    if (dailyMatch && match?.run !== run) match = { run, round: 1, total: 1, guesses: [], results: [] };
+    showPalette(items);
     selected = null;
     const saved = match.guesses;
     const state = saved.length ? await evaluate(saved) : { attempts: [], finished: false };
@@ -291,7 +317,7 @@ async function load() {
 }
 
 async function submit() {
-  if (busy || roundState?.finished || feedback || play.hidden) return;
+  if (editingLocked() || feedback || play.hidden) return;
   if (!findRecipe(board)) {
     status.textContent = "Essa combinação não forma uma receita.";
     return;
@@ -299,6 +325,10 @@ async function submit() {
   busy = true;
   renderBoard();
   try {
+    if (duel) {
+      await sendDuel("guess", { round: duel.round, attempt: guesses.length, cells: board.slice() });
+      return;
+    }
     const proposed = [...guesses, board.slice()];
     const state = await evaluate(proposed);
     acceptAttempts(proposed, state);
@@ -309,12 +339,12 @@ async function submit() {
     busy = false;
     renderBoard();
     if (roundState?.finished) $("#craft-next").focus();
-    else (result.disabled ? slots[0] : result).focus();
+    else if (!editingLocked()) (result.disabled ? slots[0] : result).focus();
   }
 }
 
 result.addEventListener("click", submit);
-retry.addEventListener("click", load);
+retry.addEventListener("click", () => duelCode && duelKey ? duelAction("state") : load());
 clear.addEventListener("click", () => {
   board.fill(null);
   feedback = null;
@@ -333,6 +363,20 @@ document.addEventListener("keydown", event => {
 $("#craft-help").addEventListener("click", () => $("#craft-instructions").showModal());
 setup.addEventListener("submit", event => {
   event.preventDefault();
+  if (mode === "dia") {
+    match = restoreMatch();
+    load();
+    return;
+  }
+  if (mode === "duelo") {
+    const code = $("#craft-invite").value.trim().toUpperCase();
+    const name = $("#craft-nick").value.trim();
+    const total = $("#craft-total").valueAsNumber;
+    if (duelCode !== code || !duelKey) duelKey = crypto.randomUUID().replaceAll("-", "");
+    duelCode = code;
+    duelAction(code ? "join" : "create", { name, total });
+    return;
+  }
   const total = $("#craft-total").valueAsNumber;
   if (!Number.isInteger(total) || total < 1 || total > MAX_ROUNDS) return;
   match = { run: crypto.randomUUID(), round: 1, total, guesses: [], results: [] };
@@ -341,7 +385,16 @@ setup.addEventListener("submit", event => {
 });
 $("#craft-next").addEventListener("click", () => {
   if (!roundState?.finished) return;
+  if (duel) {
+    if (duel.phase === "finished") location.href = "/crafting?modo=duelo";
+    else duelAction("next", { round: duel.round });
+    return;
+  }
   if (match.round === match.total) {
+    if (mode === "dia") {
+      location.href = "/crafting?modo=dia";
+      return;
+    }
     match = null;
     saveMatch();
     play.hidden = true;
@@ -359,8 +412,182 @@ $("#craft-next").addEventListener("click", () => {
   load();
 });
 
-match = restoreMatch();
-if (match) {
-  $("#craft-total").value = match.total;
-  load();
+function duelResult(state) {
+  if (state.phase !== "finished") {
+    const solved = state.players.filter(player => player.won).length;
+    return `${solved}/${state.players.length} jogadores descobriram a receita.`;
+  }
+  const ordered = [...state.players].sort((a, b) => b.wins - a.wins || a.solvedAttempts - b.solvedAttempts);
+  const best = ordered[0];
+  const winners = ordered.filter(player => player.wins === best.wins && player.solvedAttempts === best.solvedAttempts);
+  return winners.length === 1 ? `${best.name} venceu o duelo!` : `Empate · ${winners.map(player => player.name).join(", ")}`;
+}
+
+function renderDuel(state) {
+  const previous = duel;
+  duel = state;
+  retry.hidden = true;
+  setup.hidden = true;
+  $("#craft-duel").hidden = false;
+  const lobby = state.phase === "lobby";
+  $("#craft-lobby").hidden = !lobby;
+  const start = $("#craft-duel-start");
+  start.hidden = !lobby || state.you !== 0;
+  start.disabled = state.players.length < 2;
+  const invite = new URL("/crafting", location.href);
+  invite.search = new URLSearchParams({ modo: "duelo", sala: state.code });
+  $("#craft-room-code").textContent = `Código ${state.code} · ${state.total} rodadas`;
+  $("#craft-invite-url").value = invite.href;
+  $("#craft-players").replaceChildren(...state.players.map((player, index) => {
+    const row = document.createElement("li");
+    const done = state.phase === "playing" && player.done ? " · terminou a rodada" : "";
+    row.textContent = `${player.name}${index === state.you ? " (você)" : ""} · ${player.wins} ${player.wins === 1 ? "receita" : "receitas"}${done}`;
+    return row;
+  }));
+  if (lobby) {
+    status.textContent = state.players.length < 2 ? "Convide mais um jogador para começar."
+      : state.you === 0 ? "" : "Aguardando o anfitrião começar.";
+    return;
+  }
+  const newRound = previous?.round !== state.round;
+  const newGuess = previous?.guesses?.length !== state.guesses.length;
+  const reveal = Boolean(state.solution);
+  duelDeadline = Date.now() + state.seconds * 1_000;
+  updateDuelClock();
+  if (newRound) {
+    showPalette(state.palette);
+    selected = null;
+  }
+  match = { round: state.round, total: state.total, results: [] };
+  if (newRound || newGuess) acceptAttempts(state.guesses, state.progress);
+  if (newRound || newGuess || previous?.phase !== state.phase) {
+    renderGame({ ...state.progress, solution: state.solution, timedOut: state.timedOut, finished: reveal });
+    $("#craft-meta").hidden = false;
+    play.hidden = false;
+    if (reveal) $("#craft-next").focus();
+    else if (newRound) palette.values().next().value?.focus();
+  }
+}
+
+function updateDuelClock() {
+  const clock = $("#craft-clock");
+  clock.hidden = duel?.phase !== "playing";
+  if (clock.hidden) return;
+  const seconds = Math.max(0, Math.ceil((duelDeadline - Date.now()) / 1_000));
+  clock.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+async function sendDuel(action, details = {}) {
+  const id = ++duelRequestId;
+  const response = await fetch("/api/crafting/duel", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action, code: duelCode, key: duelKey, ...details })
+  });
+  const state = await response.json();
+  if (!response.ok) {
+    const error = new Error(state.error);
+    error.status = response.status;
+    throw error;
+  }
+  if (id !== duelRequestId) return;
+  if (action === "create" || action === "join") {
+    duelCode = state.code;
+    try { sessionStorage.setItem(`filao.crafting.duel.${duelCode}`, duelKey); } catch { /* A sala continua nesta aba. */ }
+    history.replaceState(null, "", `/crafting?modo=duelo&sala=${duelCode}`);
+  }
+  renderDuel(state);
+}
+
+async function duelAction(action, details) {
+  if (busy) return;
+  busy = true;
+  $("#craft-start").disabled = true;
+  $("#craft-duel-start").disabled = true;
+  try {
+    await sendDuel(action, details);
+  } catch (error) {
+    status.textContent = error.message;
+    if (error.status === 404 || error.status === 403) {
+      duel = null;
+      duelKey = null;
+      setup.hidden = false;
+      $("#craft-duel").hidden = true;
+      $("#craft-meta").hidden = true;
+      play.hidden = true;
+    } else if (action === "state" && !duel) {
+      retry.hidden = false;
+    }
+  } finally {
+    busy = false;
+    $("#craft-start").disabled = false;
+    $("#craft-duel-start").disabled = (duel?.players.length ?? 0) < 2;
+    if (duel?.round) renderBoard();
+  }
+}
+
+for (const link of document.querySelectorAll("[data-craft-mode]")) {
+  if (link.dataset.craftMode === mode) link.setAttribute("aria-current", "page");
+  else link.removeAttribute("aria-current");
+}
+const [heading, description, startLabel] = modes[mode];
+$("#craft-mode-title").textContent = heading;
+$("#craft-mode-description").textContent = description;
+$("#craft-start").textContent = startLabel;
+if (mode === "dia") {
+  $("#craft-help-mode").textContent = "O desafio tem uma receita igual para todos e muda à meia-noite de Brasília. Você tem até 10 tentativas.";
+} else if (mode === "duelo") {
+  $("#craft-help-mode").textContent = "Cada jogador tem até 10 tentativas e 3 minutos por rodada. Vence quem descobrir mais receitas. Se houver empate, contam as tentativas usadas nas receitas que cada jogador acertou.";
+}
+const totalInput = $("#craft-total");
+if (mode === "livre") {
+  match = restoreMatch();
+  if (match) {
+    totalInput.value = match.total;
+    load();
+  }
+} else if (mode === "dia") {
+  $("#craft-rounds-field").hidden = totalInput.disabled = true;
+} else {
+  const nick = $("#craft-nick");
+  const invite = $("#craft-invite");
+  $("#craft-nick-field").hidden = nick.disabled = false;
+  nick.required = true;
+  $("#craft-invite-field").hidden = invite.disabled = false;
+  invite.value = duelCode;
+  const adjustInvite = () => {
+    $("#craft-rounds-field").hidden = totalInput.disabled = Boolean(invite.value.trim());
+    $("#craft-start").textContent = totalInput.disabled ? "Entrar na sala" : "Criar sala";
+  };
+  invite.addEventListener("input", adjustInvite);
+  adjustInvite();
+  $("#craft-duel-start").addEventListener("click", () => duelAction("start"));
+  $("#craft-copy").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText($("#craft-invite-url").value);
+      $("#craft-copy").textContent = "Copiado";
+    } catch {
+      $("#craft-invite-url").select();
+    }
+  });
+  try { duelKey = sessionStorage.getItem(`filao.crafting.duel.${duelCode}`); } catch { /* Pode entrar com um apelido. */ }
+  if (duelCode && duelKey) duelAction("state");
+  setInterval(async () => {
+    updateDuelClock();
+    if (!duel || busy || pendingPoll || duel.phase === "finished") return;
+    pendingPoll = true;
+    try {
+      await sendDuel("state");
+    } catch (error) {
+      if (error.status === 404) {
+        duel = null;
+        $("#craft-duel").hidden = true;
+        $("#craft-meta").hidden = true;
+        play.hidden = true;
+        setup.hidden = false;
+      }
+      status.textContent = error.message;
+    } finally {
+      pendingPoll = false;
+    }
+  }, 1_000);
 }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import catalog from "./catalog/crafting.json" with { type: "json" };
-import { craftingRequest } from "./crafting-server.js";
+import { craftingDuelRequest, craftingRequest } from "./crafting-server.js";
 import { createCraftingChallenge, gradeCraft, recipeLookup, secretGrid } from "./public/crafting-rules.js";
 
 test("shaped recipes accept offsets and mirrors, and shapeless recipes consume each ingredient once", () => {
@@ -75,4 +75,72 @@ test("server rejects invalid or unavailable ingredients and stops at 10 attempts
   assert.equal(win.attempts.length, 2);
   assert.equal(win.finished, true);
   assert.equal(win.won, true);
+});
+
+test("daily Crafting shares a single recipe and changes at midnight in Brasília", async () => {
+  const request = new Request("https://filao.test/api/crafting?mode=daily&round=1");
+  const evening = Date.parse("2026-12-18T02:59:59Z");
+  const first = await (await craftingRequest(request, evening)).json();
+  const same = await (await craftingRequest(request, evening - 5000)).json();
+  const next = await (await craftingRequest(request, evening + 1000)).json();
+  assert.equal(first.run, "dia-20261217");
+  assert.deepEqual(first, same);
+  assert.equal(next.run, "dia-20261218");
+  assert.notDeepEqual(first.palette, next.palette);
+  const secondRound = new Request("https://filao.test/api/crafting?mode=daily&round=2");
+  assert.equal((await craftingRequest(secondRound, evening)).status, 400);
+});
+
+test("duel shares palettes, hides the answer, and scores each round once", async () => {
+  const records = new Map();
+  const store = {
+    async expire() {},
+    async insert(room) {
+      if (records.has(room.code)) return false;
+      records.set(room.code, { room: structuredClone(room), version: 0 });
+      return true;
+    },
+    async load(code) { return structuredClone(records.get(code)); },
+    async save(room, version) {
+      if (records.get(room.code).version !== version) return false;
+      records.set(room.code, { room: structuredClone(room), version: version + 1 });
+      return true;
+    }
+  };
+  const host = "a".repeat(32);
+  const guest = "b".repeat(32);
+  const now = 10_000;
+  const send = (body, time = now) => craftingDuelRequest(new Request("https://filao.test/api/crafting/duel", {
+    method: "POST", body: JSON.stringify(body)
+  }), store, time);
+  const created = await (await send({ action: "create", key: host, name: "Ana", total: 2 })).json();
+  const { code } = created;
+  assert.equal(created.phase, "lobby");
+  assert.equal((await send({ action: "start", code, key: host })).status, 409);
+  await send({ action: "join", code, key: guest, name: "Beto" });
+  assert.equal((await send({ action: "start", code, key: guest })).status, 409);
+  const first = await (await send({ action: "start", code, key: host })).json();
+  const peer = await (await send({ action: "state", code, key: guest })).json();
+  assert.deepEqual(first.palette, peer.palette);
+  assert.equal(first.seconds, 180);
+  const { run } = records.get("craft:" + code).room;
+  const challenge = createCraftingChallenge(catalog, `${run}/1`);
+  const cells = secretGrid(challenge.pattern, challenge.recipe[3]);
+  const guess = { action: "guess", code, key: host, round: 1, attempt: 0, cells };
+  const waiting = await (await send(guess)).json();
+  assert.equal(waiting.progress.won, true);
+  assert.equal(waiting.solution, undefined);
+  assert.equal((await (await send(guess)).json()).guesses.length, 1);
+  const reveal = await (await send({ ...guess, key: guest })).json();
+  assert.equal(reveal.phase, "reveal");
+  assert.equal(reveal.solution.result, challenge.recipe[0]);
+  assert.deepEqual(reveal.players.map(player => player.wins), [1, 1]);
+  const second = await (await send({ action: "next", code, key: guest, round: 1 })).json();
+  assert.equal(second.round, 2);
+  assert.notDeepEqual(second.palette, first.palette);
+  assert.equal(second.solution, undefined);
+  const finished = await (await send({ action: "state", code, key: guest }, now + 180_000)).json();
+  assert.equal(finished.phase, "finished");
+  assert.equal(finished.timedOut, true);
+  assert.deepEqual(finished.players.map(player => player.wins), [1, 1]);
 });
